@@ -1391,6 +1391,16 @@ async function saveAsTemplate() {
     const res = await saveDrawingTemplate(doc)
     if (res.ok) {
       ElMessage.success(`模板已保存: ${res.template_id}(系列 ${res.identity})`)
+      // 看板通过 window.open 打开本编辑器:保存成功后通知它刷新覆盖度,
+      // 避免用户切回去还看到旧的"未标注/待标注"状态。用 location.origin
+      // 限定同源,opener 不存在(直接访问 /editor)时静默跳过。
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(
+            { type: 'template-saved', templateId: res.template_id, identity: res.identity },
+            window.location.origin)
+        }
+      } catch (_) { /* 跨域或 opener 受限时不影响保存结果 */ }
     } else {
       ElMessage.error(res.error || '保存失败')
     }

@@ -334,6 +334,25 @@ $('#genAll').addEventListener('click', genAll);
 $('#refresh').addEventListener('click', refresh);
 bindRows();
 refresh();
+
+// 编辑器(/editor)由本页 window.open 打开,保存模板后会 postMessage 通知。
+// 同源校验后自动刷新覆盖度;另加"标签页重新聚焦"兜底,防止消息丢失
+// (如编辑器在保存前就被关掉重开)。节流避免 message 与 focus 连续触发两次刷新。
+let _lastRefresh = 0;
+function refreshThrottled() {
+  const now = Date.now();
+  if (now - _lastRefresh < 800) return;
+  _lastRefresh = now;
+  refresh();
+}
+window.addEventListener('message', e => {
+  if (e.origin !== window.location.origin) return;
+  if (e.data && e.data.type === 'template-saved') refreshThrottled();
+});
+window.addEventListener('focus', refreshThrottled);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshThrottled();
+});
 </script>
 </body>
 </html>
