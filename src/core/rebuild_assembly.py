@@ -110,8 +110,10 @@ def resolve_motor(config, motor):
             return m
         if m in code_by_name and code_by_name[m] in available:
             return code_by_name[m]
-        for k, v in motor_cfg.items():  # 退一步:与配置里存的原始写法匹配
-            if v.get("name") == m:
+        for k, v in motor_cfg.items():
+            name = v.get("name") or ""
+            # 旧模板固化的 D55 / 5.5KW电机 已不在 MOTOR_CODES,新配置 name 仍带旧写法
+            if m and m in name:
                 return k
         return None
 

@@ -93,6 +93,26 @@ def test_resolve_motor_passthrough_when_series_has_no_motor_table():
     assert rb.resolve_motor({}, "任意电机") == "任意电机"
 
 
+def test_resolve_motor_legacy_code_and_name_map_to_new_key():
+    """旧模板固化的 D55 / 5.5KW电机 在新编号体系下仍能解析到新 key"""
+    config = {"motor": {
+        "D5.5_AB182": {"name": "D55(5.5KW电机）"},
+        "D7.5B_AB182": {"name": "D75B(7.5kw电机刹车）"},
+        "D11_AB182": {"name": "D11(11kw电机）"},
+    }}
+    assert rb.resolve_motor(config, "D55") == "D5.5_AB182"
+    assert rb.resolve_motor(config, "5.5KW电机") == "D5.5_AB182"
+    assert rb.resolve_motor(config, "D75B") == "D7.5B_AB182"
+    assert rb.resolve_motor(config, "11kw电机") == "D11_AB182"
+
+
+def test_resolve_motor_legacy_template_model_against_real_config():
+    """看板「继续标注」旧模板 model_id 的电机段能解析到 250直连 新配置 key"""
+    config = rb.load_config("250直连")
+    sel = rb.parse_model_code("250-F-H2K1-L100-D55")
+    assert rb.resolve_motor(config, sel["motor"]) == "D5.5_AB182"
+
+
 def test_load_model_parts_switches_active_series():
     """解析非默认系列后必须切换激活系列
 
