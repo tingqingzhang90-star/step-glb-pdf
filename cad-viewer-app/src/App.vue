@@ -328,8 +328,9 @@
               />
               <g class="visible-edges" vector-effect="non-scaling-stroke" stroke-width="1">
                 <template v-for="(seg, i) in pv.edges" :key="`v${i}`">
+                  <!-- measure 代理边只供标注取端点,不画进视图(保留数据下标) -->
                   <line
-                    v-if="seg && seg.type === 'line'"
+                    v-if="seg && !seg.measure && seg.type === 'line'"
                     :x1="seg.x1"
                     :y1="seg.y1"
                     :x2="seg.x2"
@@ -338,7 +339,7 @@
                     vector-effect="non-scaling-stroke"
                   />
                   <circle
-                    v-else-if="seg && seg.type === 'circle'"
+                    v-else-if="seg && !seg.measure && seg.type === 'circle'"
                     :cx="seg.cx"
                     :cy="seg.cy"
                     :r="seg.r"
@@ -347,7 +348,7 @@
                     vector-effect="non-scaling-stroke"
                   />
                   <polyline
-                    v-else-if="seg && seg.type === 'polyline'"
+                    v-else-if="seg && !seg.measure && seg.type === 'polyline'"
                     :points="polylinePoints(seg.points)"
                     stroke="#333"
                     fill="none"
@@ -478,9 +479,9 @@
               </g>
               <g v-for="pv in placedViews" :key="'hit-'+pv.id" :transform="`translate(${pv.x}, ${pv.y}) scale(${getViewDisplayScale(pv)})`">
                 <template v-for="(seg, i) in pv.edges" :key="`dvh-${i}`">
-                  <line v-if="seg.type === 'line' && activeTool !== 'diameter'" :x1="seg.x1" :y1="seg.y1" :x2="seg.x2" :y2="seg.y2" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-line" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
-                  <polyline v-else-if="seg.type === 'polyline'" :points="polylinePoints(seg.points)" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-line" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
-                  <circle v-else-if="seg.type === 'circle' && circleHitTools.includes(activeTool)" :cx="seg.cx" :cy="seg.cy" :r="seg.r" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-circle" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
+                  <line v-if="!seg.measure && seg.type === 'line' && activeTool !== 'diameter'" :x1="seg.x1" :y1="seg.y1" :x2="seg.x2" :y2="seg.y2" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-line" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
+                  <polyline v-else-if="!seg.measure && seg.type === 'polyline'" :points="polylinePoints(seg.points)" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-line" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
+                  <circle v-else-if="!seg.measure && seg.type === 'circle' && circleHitTools.includes(activeTool)" :cx="seg.cx" :cy="seg.cy" :r="seg.r" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-circle" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
                 </template>
                 <template v-for="(seg, i) in pv.hiddenEdges" :key="`dvh-h-${i}`">
                   <line v-if="seg.type === 'line' && activeTool !== 'diameter'" :x1="seg.x1" :y1="seg.y1" :x2="seg.x2" :y2="seg.y2" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-line" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'hiddenEdges'" />

@@ -7,7 +7,7 @@ title_block.fields.x/y、bom_table.x/y),因此后端无需重新投影几何,直
 svglib 无法映射中文的问题。
 
 坐标约定(与 cad-viewer-app 一致):
-  - 视图组 transform = translate(view.x, view.y) scale(view.bbox.scale)
+  - 视图组 transform = translate(view.x, view.y) scale(view.scale)
   - 标注/表格/标题栏均使用 sheet mm 坐标(原点左上,y 向下)
   - reportlab 画布 y 向上,渲染时统一做 y 翻转: pdf_y = sheetH - y
 """
@@ -17,6 +17,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.pdfbase import pdfmetrics
 
+from drawing.dim.sheet_layout import INNER_MARGIN_MM
 from drawing.table_split import (
     LINE_SPACING, cell_text_rects, draw_split_dividers, line_baselines,
     parse_align,
@@ -62,7 +63,9 @@ def _hex_rgb(hex_color, default):
 
 
 def _view_scale(view):
-    return view.get("bbox", {}).get("scale") or view.get("scale") or 1.0
+    # 与前端 transform scale(view.scale)、模板 PDF placement.scale 同一口径;
+    # bbox.scale 是 mm→px 归一化系数,不能当图纸缩放用(会差约 6 倍)。
+    return view.get("scale") or view.get("bbox", {}).get("scale") or 1.0
 
 
 def render_drawing_source_pdf(doc, output_pdf):
@@ -80,10 +83,11 @@ def render_drawing_source_pdf(doc, output_pdf):
     c.setTitle(doc.get("model_id") or "工程图")
     c.scale(mm, mm)  # 之后所有坐标均为 sheet mm
 
-    # 图框
+    # 图框:内缩统一用 INNER_MARGIN_MM,与前端 SVG、模板 PDF 一致
     c.setStrokeColorRGB(*_C_EDGE)
     c.setLineWidth(0.8)
-    c.rect(10, fy(10), sw - 20, sh - 20, stroke=1, fill=0)
+    m = INNER_MARGIN_MM
+    c.rect(m, fy(m), sw - 2 * m, sh - 2 * m, stroke=1, fill=0)
 
     _draw_views(c, doc.get("views", []), fy)
     _draw_annotations(c, doc, fy)
@@ -110,6 +114,8 @@ def _draw_views(c, views, fy):
         c.setLineWidth(_W_VISIBLE)
         c.setStrokeColorRGB(*_C_EDGE)
         for seg in view.get("edges", []):
+            if seg.get("measure"):
+                continue  # 测量代理边只供标注取端点,不画进视图
             _draw_seg(c, seg, s, ox, oy, fy)
 
         c.setLineWidth(_W_HIDDEN)

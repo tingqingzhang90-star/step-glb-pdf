@@ -34,6 +34,7 @@ from drawing import anchor_resolver
 from drawing import frontend_template
 from drawing.dim import dim_rebind
 from drawing.dim import dim_pdf_sheet
+from drawing.dim import overlong_fit
 from drawing.drawing_pdf import render_drawing_pdf
 
 DEFAULT_TEMPLATE = os.path.join(
@@ -175,9 +176,11 @@ def _write_model_source(model_code, template_doc, placements, palette, out_dir,
             "source_view": src,
             "label": v.get("label"),
             "group": v.get("group"),
-            "x": v["x"],
-            "y": v["y"],
-            "scale": v.get("scale"),
+            # x/y/scale 取 placements 自适应后的值,而非模板原值(超长型号
+            # 会被缩小/重排,落盘必须跟随,否则前端导入又变回超框)。
+            "x": p["x"],
+            "y": p["y"],
+            "scale": p["scale"],
             "px_per_mm": p["k"],
             "bbox": palette["views"].get(src, {}).get("bbox"),
             "contentBBox": _content_bbox(p["segs"], p["hidden"]),
@@ -292,6 +295,11 @@ def generate_one_frontend(model_code, template_doc, base_views, base_refs,
             ann[r.get("ref_map_target") or "refs"] = r["ref_map"]
         source_annotations.append(ann)
 
+    # 超长视图自适应:仅当按模板原比例会超出图框时缩小/重排/断裂,
+    # 正常型号直接返回零改动。修改 placements/rebound/source_annotations。
+    fit_report = overlong_fit.adapt(
+        placements, rebound, source_annotations, template_doc)
+
     dim_pdf_sheet.render_frontend_pdf(
         rebound, placements, template_doc, model_code, pdf_path)
     source_path = _write_model_source(
@@ -308,6 +316,7 @@ def generate_one_frontend(model_code, template_doc, base_views, base_refs,
         "svg": None,
         "unmatched": unmatched,
         "dims": _frontend_dim_summary(rebound),
+        "fit": fit_report,
         "elapsed": round(time.time() - t0, 2),
     }
 

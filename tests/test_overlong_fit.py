@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""overlong_fit 编排器端到端单测 + 几何指纹回归。
+
+运行: conda run -n pdf1 python -m pytest tests/test_overlong_fit.py -q
+"""
+import copy
+import json
+import os
+import sys
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(_PROJECT_ROOT, "src"))
+
+from drawing.dim import overlong_fit as of
+from drawing.dim import sheet_layout as sl
+
+A3 = {"width": 420, "height": 297, "size": "A3"}
+
+
+def _line(x1, y1, x2, y2, mm=None):
+    seg = {"type": "line", "x1": x1, "y1": y1, "x2": x2, "y2": y2}
+    if mm:
+        seg["meta"] = {"mm_coords": mm}
+    return seg
+
+
+def _placement(scale=0.9, width=200, x=40, y=40):
+    return {"x": x, "y": y, "scale": scale, "source_view": "left",
+            "segs": [_line(0, 0, width, 60, [0, 0, 1000, 60])],
+            "hidden": [], "k": 0.15}
+
+
+def _ann(idx=0):
+    return {"id": "dim_1", "type": "linear", "mode": "single",
+            "refs": [{"viewId": "v", "idx": idx, "type": "edges"}]}
+
+
+def _rebound(p, ann):
+    # 真实链路里 ann["refs"] 与 ref_map 是同一批 dict(batch_drawing 直接赋值),
+    # 测试必须复现这个共享关系才能锁住 resync/remap 的顺序陷阱。
+    return [{"status": "matched", "annotation": ann,
+             "ref_map": ann["refs"], "ref_map_target": "refs",
+             "segs": [dict(p["segs"][0])], "views": [p]}]
+
+
+def _fingerprint(placements):
+    fp = []
+    for vid in sorted(placements):
+        for seg in placements[vid]["segs"]:
+            if seg.get("type") == "line":
+                fp.append(("line", round(seg["x1"], 3), round(seg["y1"], 3),
+                           round(seg["x2"], 3), round(seg["y2"], 3)))
+            elif seg.get("type") == "polyline":
+                fp.append(("polyline", tuple(round(v, 3) for pnt in seg["points"]
+                                            for v in pnt)))
+            elif seg.get("type") == "circle":
+                fp.append(("circle", round(seg["cx"], 3), round(seg["cy"], 3),
+                           round(seg["r"], 3)))
+    return fp
+
+
+def test_normal_model_unchanged_byte_for_byte():
+    p = _placement(scale=0.5, width=200)
+    placements = {"v": p}
+    ann = _ann()
+    before_fp = _fingerprint(placements)
+    before_scale = p["scale"]
+    before_xy = (p["x"], p["y"])
+    rebound = _rebound(p, ann)
+    report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "OK"})
+    assert report["changed"] is False
+    assert report["is_break"] is False
+    assert p["scale"] == before_scale
+    assert (p["x"], p["y"]) == before_xy
+    assert _fingerprint(placements) == before_fp
+
+
+def test_overlong_model_scales_down_only():
+    p = _placement(scale=0.9, width=400)
+    placements = {"v": p}
+    ann = _ann()
+    rebound = _rebound(p, ann)
+    report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "LONG"})
+    assert report["changed"] is True
+    assert report["factor"] <= 1.0
+    assert p["scale"] <= 0.9
+    r = sl.view_rect(p)
+    frame = sl.frame_rect(A3)
+    assert r[2] <= frame[2] + 1e-3, f"视图仍超框: {r[2]} > {frame[2]}"
+
+
+def test_extreme_overlong_uses_break_view():
+    p = _placement(scale=0.5, width=4000)
+    placements = {"v": p}
+    ann = _ann()
+    rebound = _rebound(p, ann)
+    report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "HUGE"})
+    assert report["changed"] is True
+    assert report["is_break"] is True
+    assert p.get("break_view") is not None
+    proxy_idx = p["break_view"]["proxy_start"]
+    proxy = p["segs"][proxy_idx]
+    assert proxy["measure"] is True
+    assert proxy["meta"]["mm_coords"] == [0, 0, 1000, 60]
+
+
+def test_break_remaps_annotation_refs():
+    p = _placement(scale=0.5, width=4000)
+    placements = {"v": p}
+    ann = _ann()
+    anns = [ann]
+    rebound = _rebound(p, ann)
+    of.adapt(placements, rebound, anns, {"sheet": A3, "model_id": "HUGE"})
+    idx = ann["refs"][0]["idx"]
+    assert idx < len(p["segs"])
+    assert p["segs"][idx].get("measure") is True
+    # 模板 PDF 用的 rebound.segs 也必须同步成代理边(共享 refs 的顺序陷阱)
+    assert rebound[0]["segs"][0].get("measure") is True
+    assert rebound[0]["segs"][0]["meta"]["mm_coords"] == [0, 0, 1000, 60]
+
+
+def test_normal_model_fingerprint_matches_serialized_edges():
+    p = _placement(scale=0.5, width=200)
+    placements = {"v": p}
+    ann = _ann()
+    before = json.dumps(_fingerprint(placements))
+    rebound = _rebound(p, ann)
+    of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "OK"})
+    after = json.dumps(_fingerprint(placements))
+    assert after == before

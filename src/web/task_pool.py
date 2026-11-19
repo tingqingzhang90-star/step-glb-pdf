@@ -75,6 +75,16 @@ def _run_build(p):
                              series=p.get("series"))
 
 
+def _run_autogen_drawing(p):
+    """构建成功后自动出图:该系列有模板则重绑生成工程图,否则静默跳过。
+
+    延迟 import 避免 web.autogen_drawing ↔ task_pool 的模块加载顺序耦合;
+    任务在独立 worker 跑,不阻塞 build 的完成回调。
+    """
+    from web import autogen_drawing
+    return autogen_drawing.drawing_for_model(p["model_code"], p.get("build_payload"))
+
+
 def _run_drawing_views(p):
     from core import drawing_engine
     return drawing_engine.generate_drawing_views_fast(p["step_path"])
@@ -137,6 +147,7 @@ def _run_template_one(p):
 # 注册表:value 必须是模块级函数(子进程按引用反序列化)
 _KINDS = {
     "build": _run_build,
+    "autogen-drawing": _run_autogen_drawing,
     "drawing-views": _run_drawing_views,
     "drawing-views-raw": _run_drawing_views_raw,
     "drawing-pdf": _run_drawing_pdf,
@@ -355,6 +366,8 @@ class TaskPool:
                 "finished_at": None,
                 "_dedup_key": dedup_key,
                 "_fut": None,
+                # build 任务成功后据此提交 autogen-drawing(带原始选型参数)
+                "_payload": payload,
             }
             self._tasks[task_id] = task
             self._by_key[dedup_key] = task_id
@@ -375,6 +388,9 @@ class TaskPool:
             # 含 BrokenProcessPool(子进程被杀)等进程池级故障
             out = {"ok": False, "error": "%s: %s" % (type(e).__name__, e),
                    "traceback": traceback.format_exc()}
+        # build 成功后自动触发出图所需信息,锁内收集、锁外提交(避免锁嵌套)
+        autogen_model = None
+        autogen_payload = None
         with self._lock:
             t = self._tasks.get(task_id)
             if t is None:
@@ -388,10 +404,26 @@ class TaskPool:
                     t["result"] = json.loads(out["json"])
                 except (TypeError, ValueError):
                     t["result"] = out.get("json")
+                if t.get("kind") == "build" and isinstance(t.get("result"), dict):
+                    model = t["result"].get("model_code")
+                    if model:
+                        autogen_model = model
+                        autogen_payload = t.get("_payload")
             else:
                 t["status"] = "error"
                 t["error"] = out.get("error") or "子进程任务失败"
                 t["traceback"] = out.get("traceback")
+
+        if autogen_model:
+            # 静默串联:无模板时 autogen 任务内部跳过;提交/排队失败都不得
+            # 影响已经成功的 build 任务状态。
+            try:
+                self.submit("autogen-drawing", autogen_model, {
+                    "model_code": autogen_model,
+                    "build_payload": autogen_payload,
+                })
+            except Exception:
+                pass
 
     # ---------- 同步等待 ----------
     def _future(self, task_id):

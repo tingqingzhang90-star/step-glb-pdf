@@ -85,6 +85,8 @@ def _draw_view_edges(c, placement, mapper):
     for segs, color, width, dash in (
             (placement["segs"], _C_EDGE, _W_VISIBLE * k, None),
             (placement.get("hidden", []), _C_HIDDEN, _W_HIDDEN * k, (2.5, 1.5))):
+        # 测量代理边只供标注取端点,不画进视图
+        segs = [seg for seg in segs if not seg.get("measure")]
         lines = [seg for seg in segs if seg.get("type") == "line"]
         if lines:
             c.setStrokeColorRGB(*color)

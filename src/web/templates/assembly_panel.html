@@ -325,9 +325,10 @@ function renderResult(r){
     const productName = encodeURIComponent(r.model_code || '装配体');
     viewLinks.push(`<a class="view-link" href="/viewer?modelUrl=${modelUrl}&productName=${productName}" target="_blank">👁 查看模型</a>`);
   }
-  // 工程图按钮(新标签页打开工程图编辑器)
+  // 工程图按钮(新标签页打开 cad 工程图编辑器,直接加载该型号源文件)
   if(r.step_file){
-    viewLinks.push(`<a class="view-link" href="/drawing" target="_blank">📐 工程图</a>`);
+    const mc = encodeURIComponent(r.model_code || '');
+    viewLinks.push(`<a class="view-link" href="/editor?model=${mc}&source=${mc}" target="_blank">📐 工程图</a>`);
   }
   document.getElementById('resultArea').innerHTML = `
     <div class="ok-msg">✓ 生成完成: <b>${r.model_code}</b> · 系列 ${r.series} · 电机 ${r.motor}</div>
@@ -385,10 +386,12 @@ async function loadFiles(){
     <div class="grp">
       <div class="grp-hd${g.has_info?' clickable':''}" onclick="${g.has_info?`loadHistory('${g.model}')`:''}">${g.model} <span class="grp-cnt">${g.files.length} 件</span></div>
       ${g.files.map(f=>{
-        const isGlb = f.name.toLowerCase().endsWith('.glb');
-        const viewLink = isGlb
+        const lowerName = f.name.toLowerCase();
+        const viewLink = lowerName.endsWith('.glb')
           ? `<a class="view-link" href="/viewer?modelUrl=${encodeURIComponent('/download/'+f.rel)}&productName=${encodeURIComponent(f.name)}" target="_blank">查看</a>`
-          : '';
+          : lowerName === 'drawing_source.json'
+            ? `<a class="view-link" href="/editor?model=${encodeURIComponent(g.model)}&source=${encodeURIComponent(g.model)}" target="_blank">查看图纸</a>`
+            : '';
         return `
         <div class="file">
           <span><span class="nm">${f.name}</span><span class="sz">${fmtSize(f.size)}</span></span>
