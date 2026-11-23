@@ -10,7 +10,7 @@ import time
 
 from core.paths import LIB_ROOT
 from core.rebuild_assembly import (
-    parse_model_code, resolve_visibility, load_config,
+    parse_model_code, resolve_visibility, load_config, resolve_motor,
     compute_cylinder_scale, MOTOR_CODES, _KEY_RE,
 )
 
@@ -54,7 +54,11 @@ def _resolve_selection(model_code, motor, series_name):
     if series_name is None:
         series_name = f"{params['series']}直连"
     config = load_config(series_name)
-    visibility = resolve_visibility(config, params["mount"], params["load"], motor_name)
+    # 与 /api/build 链路一致:电机名/旧编号(D55)必须先归一成配置 key
+    # (如 D5.5_AB182)再查可见性表。直接把名称传给 resolve_visibility 会
+    # 查空,导致电机 on/off 不生效,D11 大电机因默认显示而露出。
+    motor_key = resolve_motor(config, motor_name)
+    visibility = resolve_visibility(config, params["mount"], params["load"], motor_key)
     cyl_info = compute_cylinder_scale(config, params["stroke"])
     return {
         "series": series_name, "motor_name": motor_name, "config": config,
