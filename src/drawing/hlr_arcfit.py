@@ -219,6 +219,109 @@ def _deviation(pts, p1, p2):
 
 CORNER_SPLIT_ANGLE = math.radians(25.0)  # 相邻段方向差超过该值视为拐角,链条在此断开
 
+# 混合链拆分:"直线→小圆角→直线"在 poly 网格下每段弦只转 6~13°,远小于
+# 25° 拐角阈值,整条链会被合成一条无圆语义 polyline,前端 toLineSeg 判为
+# 曲线而无法做平行边标注。圆弧离散弦的转角大小均匀(=圆心角/段数),远大于
+# 直边的数值噪声,用"峰值转角的一定比例"作阈值即可与弦长/离散密度无关地
+# 分离弧段与直边;再用累计转角下限排除噪声级的短伪弧。
+_ARC_PEAK_RATIO = 0.25             # 单弦转角 > 峰值×该系数判为弧段
+_ARC_MIN_TURN = math.radians(1.0)  # 数值噪声地板
+_ARC_MIN_SPAN = math.radians(20.0)  # 弧区累计转角下限,滤掉噪声级伪弧
+_STRAIGHT_TURN_RATIO = 0.25        # 段转角 < 峰值×该系数视为直边(方向恒定)
+
+
+def _chain_turns(chain):
+    """相邻段的方向转角(带符号),长度 = len(chain)-1。"""
+    out = []
+    for a, b in zip(chain, chain[1:]):
+        a1 = math.atan2(a["y2"] - a["y1"], a["x2"] - a["x1"])
+        a2 = math.atan2(b["y2"] - b["y1"], b["x2"] - b["x1"])
+        out.append((a2 - a1 + math.pi) % (2 * math.pi) - math.pi)
+    return out
+
+
+def _arc_zone_flags(turns):
+    """标记哪些弦转角属于圆弧(其余为直边或拐角)。
+
+    返回 (is_arc, has_curve):is_arc[i] 对应 turns[i] 是否弧段;
+    has_curve 要求弧区累计转角达 _ARC_MIN_SPAN,纯直线/单个拐角为 False。
+    阈值按峰值转角比例取值,与离散密度(deflection)无关。
+    """
+    n = len(turns)
+    if n == 0:
+        return [], False
+    peak = max(abs(t) for t in turns)
+    threshold = max(peak * _ARC_PEAK_RATIO, _ARC_MIN_TURN)
+    is_arc = [abs(t) > threshold for t in turns]
+    span = sum(abs(t) for t, flag in zip(turns, is_arc) if flag)
+    if span < _ARC_MIN_SPAN:
+        return [False] * n, False
+    return is_arc, True
+
+
+def _arc_zones(is_arc):
+    """把 is_arc 中连续的 True 区间列为 (起,止) turns 下标。"""
+    zones = []
+    start = None
+    for i, flag in enumerate(is_arc):
+        if flag and start is None:
+            start = i
+        elif not flag and start is not None:
+            zones.append((start, i - 1))
+            start = None
+    if start is not None:
+        zones.append((start, len(is_arc) - 1))
+    return zones
+
+
+def _split_mixed_straight_arc(chain):
+    """在直边与圆弧交界处拆链,返回子链列表;点列并集不变,几何零丢失。
+
+    直边可以只有一条弦(真实模型里短直边接大圆角很常见)。弧区两端的
+    "直→弧/弧→直"过渡弦转角约为弧内弦的一半;当弧区触及链首/链尾时,
+    只有端点转角显著小于峰值,该端点弦才是直边(纯弧的转角处处等大,不拆)。
+    """
+    m = len(chain)
+    if m < 5:
+        return [chain]
+    turns = _chain_turns(chain)
+    peak = max((abs(t) for t in turns), default=0.0)
+    if peak < _ARC_MIN_TURN:
+        return [chain]
+    is_arc, has_curve = _arc_zone_flags(turns)
+    if not has_curve:
+        return [chain]
+
+    last_cut = 0
+    cuts = set()
+    for start, end in _arc_zones(is_arc):
+        left, right = start + 1, end + 1
+        # 弧区贴着链首/链尾:端点弦转角须明显小于弧内峰值才算直边
+        if start == 0 and abs(turns[0]) >= peak * 0.75:
+            continue
+        if end == len(turns) - 1 and abs(turns[-1]) >= peak * 0.75:
+            continue
+        if left <= last_cut or right >= m or left >= right:
+            continue
+        cuts.add(left)
+        cuts.add(right)
+        last_cut = right
+    if not cuts:
+        return [chain]
+
+    # cut 是弧首/弧尾段索引:先切再加,使 cut 段归入右侧(弧)子链
+    subs = []
+    sub = []
+    for i, seg in enumerate(chain):
+        if i in cuts:
+            if sub:
+                subs.append(sub)
+            sub = []
+        sub.append(seg)
+    if sub:
+        subs.append(sub)
+    return [s for s in subs if s]
+
 
 def _split_chain_at_corners(chain):
     """在拐角处把链拆成若干子链。
@@ -289,13 +392,18 @@ def _merge_single_chain(chain, straight_tol):
 
 
 def _merge_chain(chain, straight_tol):
-    """先按拐角拆链,再逐子链合并;返回实体列表。
+    """先按混合链/拐角拆链,再逐子链合并;返回实体列表。
 
-    拆分保证转角相连的直线边各自成为独立 line(可选中标注),
-    光滑曲线弦链保持一条 polyline(渲染/弧拟合语义不变)。
+    - 混合链(直线+小圆角)在弧边界拆开:直边成独立 line(可选中做平行标注),
+      圆角仍以密集点列 polyline 保留(渲染平滑、几何零丢失);
+    - 大于 25° 的拐角照旧拆开,保证转角相连的直线边各自独立;
+    - 纯光滑曲线弦链保持一条 polyline。
     """
-    return [_merge_single_chain(sub, straight_tol)
-            for sub in _split_chain_at_corners(chain)]
+    result = []
+    for mixed in _split_mixed_straight_arc(chain):
+        for sub in _split_chain_at_corners(mixed):
+            result.append(_merge_single_chain(sub, straight_tol))
+    return result
 
 
 def _make_circle(cx, cy, r, rms):

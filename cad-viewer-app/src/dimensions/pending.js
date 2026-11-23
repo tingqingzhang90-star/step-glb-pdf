@@ -13,6 +13,9 @@ export function resolveLinearMode(first, second) {
   if (!second) {
     return toLineSeg(first.seg) ? { mode: 'single', first, second: null } : null
   }
+  // 每个视图是独立的 mm 坐标系；跨视图配对会把两个坐标系的 mm_coords
+  // 相减，得到 1045.5 这类远超模型的数值。所有双对象线性标注必须同视图。
+  if (first.viewId !== second.viewId) return null
   const firstIsCircle = !!toCircle(first.seg)
   const secondIsCircle = !!toCircle(second.seg)
   if (firstIsCircle && secondIsCircle) return { mode: 'center', first, second }

@@ -230,6 +230,7 @@ export function createDimensionCore(deps, ctx) {
 
   function buildLinearParallelGeometry(edgeRef1, edgeRef2, offset = 50, arrowMode = 'auto', extStartPx, extEndPx) {
     if (!edgeRef1 || !edgeRef2) return null
+    if (edgeRef1.viewId !== edgeRef2.viewId) return null
     const { seg: seg1, view: view1 } = edgeRef1
     const { seg: seg2, view: view2 } = edgeRef2
     const line1 = toLineSeg(seg1)
@@ -240,16 +241,23 @@ export function createDimensionCore(deps, ctx) {
     const q1 = getSheetPoint(view2, line2.x1, line2.y1)
     const q2 = getSheetPoint(view2, line2.x2, line2.y2)
     const basis = lineBasis(p1, p2)
-    if (!basis) return null
+    const basis2 = lineBasis(q1, q2)
+    if (!basis || !basis2) return null
+    // 两条边方向须一致;只取 q1 会把轻微不平行边的尺寸线带歪
+    const align = basis.unit.x * basis2.unit.x + basis.unit.y * basis2.unit.y
+    if (Math.abs(align) < 0.996) return null
+    const m1 = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }
+    const m2 = { x: (q1.x + q2.x) / 2, y: (q1.y + q2.y) / 2 }
     let normal = basis.perp
-    let distance = signedDistanceToLine(q1, p1, normal)
+    let distance = (m2.x - m1.x) * normal.x + (m2.y - m1.y) * normal.y
     if (distance < 0) {
       normal = { x: -normal.x, y: -normal.y }
       distance = -distance
     }
     if (distance < 0.5) return null
-    const start = closestPointOnLine(q1.x, q1.y, p1.x, p1.y, p2.x, p2.y)
-    const end = offsetPoint(start, normal, distance)
+    const mid = { x: (m1.x + m2.x) / 2, y: (m1.y + m2.y) / 2 }
+    const start = { x: mid.x - normal.x * distance / 2, y: mid.y - normal.y * distance / 2 }
+    const end = { x: start.x + normal.x * distance, y: start.y + normal.y * distance }
     const dimBase = offsetPoint(start, basis.unit, offset)
     const dimEnd = offsetPoint(dimBase, normal, distance)
     const extTip1 = extendExtEnd(start, dimBase)
@@ -304,6 +312,7 @@ export function createDimensionCore(deps, ctx) {
 
   function buildLinearCenterGeometry(edgeRef1, edgeRef2, offset = 50, arrowMode = 'auto', extStartPx, extEndPx) {
     if (!edgeRef1 || !edgeRef2) return null
+    if (edgeRef1.viewId !== edgeRef2.viewId) return null
     const { view: view1 } = edgeRef1
     const c1 = getCircleCenterSheet(edgeRef1)
     const c2 = getCircleCenterSheet(edgeRef2)
@@ -376,6 +385,7 @@ export function createDimensionCore(deps, ctx) {
    */
   function buildLinearCircleEdgeGeometry(circleRef, edgeRef, offset = 50, arrowMode = 'auto', extStartPx, extEndPx) {
     if (!circleRef || !edgeRef) return null
+    if (circleRef.viewId !== edgeRef.viewId) return null
     const c = getCircleCenterSheet(circleRef)
     const line = toLineSeg(edgeRef.seg)
     if (!c || !line) return null

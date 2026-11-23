@@ -478,11 +478,11 @@ export function createDimEngine(deps) {
         const first = dimFirstEdge.value
         const hit = dimHoveredEdge.value
         const isDiff = hit && (hit.viewId !== first.viewId || hit.idx !== first.idx || hit.type !== first.type)
-        // 第一边为圆
+        // 第一边为圆（双对象标注必须同视图，跨视图 mm 坐标系不同）
         if (toCircle(first.seg)) {
-          if (isDiff && toCircle(hit.seg)) {
+          if (isDiff && hit.viewId === first.viewId && toCircle(hit.seg)) {
             dimPreview.value = P.linearCenter(first, hit, mousePos)
-          } else if (isDiff && toLineSeg(hit.seg)) {
+          } else if (isDiff && hit.viewId === first.viewId && toLineSeg(hit.seg)) {
             dimPreview.value = P.linearCircleEdge(first, hit, mousePos)
           } else {
             // 未选第二对象或重复选第一对象:贴合圆周的中心十字提示
@@ -490,13 +490,13 @@ export function createDimEngine(deps) {
           }
           return
         }
-        // 第一边为线，hover 到圆 → 圆心到边线距离
-        if (isDiff && toCircle(hit.seg) && toLineSeg(first.seg)) {
+        // 第一边为线，hover 到圆 → 圆心到边线距离（必须同视图）
+        if (isDiff && hit.viewId === first.viewId && toCircle(hit.seg) && toLineSeg(first.seg)) {
           dimPreview.value = P.linearCircleEdge(hit, first, mousePos)
           return
         }
-        // 检测鼠标是否在另一条平行边线上
-        if (isDiff) {
+        // 检测鼠标是否在另一条平行边线上（跨视图 mm 坐标系不同，不参与配对）
+        if (isDiff && hit.viewId === first.viewId) {
           const seg2 = getEdgeByRef(hit.viewId, hit.idx, hit.type)
           if (seg2 && isParallel(first.seg, seg2)) {
             dimPreview.value = P.linearParallel(first, hit, mousePos)
