@@ -24,10 +24,10 @@ def _line(x1, y1, x2, y2, mm=None):
     return seg
 
 
-def _placement(scale=0.9, width=200, x=40, y=40):
+def _placement(scale=0.9, width=200, x=40, y=40, k=0.3):
     return {"x": x, "y": y, "scale": scale, "source_view": "left",
             "segs": [_line(0, 0, width, 60, [0, 0, 1000, 60])],
-            "hidden": [], "k": 0.15}
+            "hidden": [], "k": k, "bbox": {"scale": k}}
 
 
 def _ann(idx=0):
@@ -128,3 +128,32 @@ def test_normal_model_fingerprint_matches_serialized_edges():
     of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "OK"})
     after = json.dumps(_fingerprint(placements))
     assert after == before
+
+
+def test_drawing_ratio_is_bbox_scale_times_view_scale():
+    p = _placement(scale=0.7, width=200, k=0.1151)
+    assert abs(of.drawing_ratio({"v": p}) - 0.1151 * 0.7) < 1e-6
+
+
+def test_small_ratio_triggers_break_without_overlong():
+    # 比例 0.1151×0.7≈0.0806 < 0.1,但视图在框内(不超框),应触发断裂缩略
+    p = _placement(scale=0.7, width=200, k=0.1151)
+    placements = {"v": p}
+    ann = _ann()
+    rebound = _rebound(p, ann)
+    report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "L900"})
+    assert report["is_break"] is True
+    assert report["reason"] == "small_ratio"
+    assert p.get("break_view") is not None
+
+
+def test_normal_ratio_no_change_even_if_near_frame():
+    # 比例 0.1716×0.7≈0.12 > 0.1,应在框内零改动
+    p = _placement(scale=0.7, width=200, k=0.1716)
+    placements = {"v": p}
+    ann = _ann()
+    before_fp = _fingerprint(placements)
+    rebound = _rebound(p, ann)
+    report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "L100"})
+    assert report["changed"] is False
+    assert _fingerprint(placements) == before_fp

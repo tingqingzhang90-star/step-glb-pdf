@@ -12,6 +12,25 @@ from drawing.dim import break_view, sheet_layout
 
 logger = logging.getLogger(__name__)
 
+# 图纸比例下限 = bbox.scale(mm→px) × view.scale(px→mm)。低于此值说明零件
+# 相对图纸被压得太小、细节看不清,对气缸长视图做断裂缩略。CAD 整机图常用 1:10。
+BREAK_RATIO = 0.1
+
+
+def _bbox_scale(placement: dict[str, Any]) -> float:
+    """投影归一化系数 bbox.scale,兼容 placement 里的 k 字段。"""
+    return float((placement.get("bbox") or {}).get("scale")
+                 or placement.get("k") or 0.0)
+
+
+def drawing_ratio(placements: dict[str, dict]) -> float:
+    """气缸长视图的图纸比例 = bbox.scale × view.scale;0 表示无法判定。"""
+    vid = break_view.pick_long_view(placements)
+    p = placements.get(vid) if vid else None
+    if p is None:
+        return 0.0
+    return _bbox_scale(p) * float(p.get("scale") or 1.0)
+
 
 def _remap_refs(annotations: list[dict], idx_maps: dict[str, dict[int, int]],
                 placements: dict[str, dict]) -> None:
@@ -58,20 +77,32 @@ def _resync_rebound_segs(rebound: list[dict], idx_maps: dict[str, dict[int, int]
 
 
 def adapt(placements: dict[str, dict], rebound: list[dict],
-          annotations: list[dict], template_doc: dict[str, Any]) -> dict[str, Any]:
-    """对超长视图做自适应处理,原地修改 placements/rebound/annotations。
+          annotations: list[dict], template_doc: dict[str, Any],
+          break_ratio: float = BREAK_RATIO) -> dict[str, Any]:
+    """对超长/过小比例视图做自适应,原地修改 placements/rebound/annotations。
 
-    Returns: 结构化报告 {changed, reason, factor, is_break}。
+    两道判据:①视图+标注超出图框 → 统一缩小 view.scale(只减不增);
+    ②图纸比例 bbox.scale × view.scale 低于 break_ratio(默认 0.1,即 1:10)
+    → 对气缸长视图做断裂缩略。正常型号直接 early-return 零改动。
+
+    Returns: 报告 {changed, reason, factor, is_break, ratio}。
     """
     sheet = template_doc.get("sheet") or {}
     margin = sheet_layout.INNER_MARGIN_MM
-    if not sheet_layout.is_overlong(placements, annotations, sheet, margin):
-        return {"changed": False, "reason": "within_frame", "factor": 1.0,
-                "is_break": False}
+    ratio_before = drawing_ratio(placements)
+    overlong = sheet_layout.is_overlong(placements, annotations, sheet, margin)
+    small_ratio = 0.0 < ratio_before < break_ratio
+    if not overlong and not small_ratio:
+        return {"changed": False, "reason": "normal", "factor": 1.0,
+                "is_break": False, "ratio": round(ratio_before, 4)}
 
-    factor, need_break = sheet_layout.compute_fit_factor(
+    factor, frame_exhausted = sheet_layout.compute_fit_factor(
         placements, annotations, sheet, sheet_layout.MIN_SCALE)
     sheet_layout.apply_scale(placements, factor)
+
+    # 缩小后 view.scale 变小会连带拉低图纸比例,必须重算再判是否断裂
+    ratio_after = drawing_ratio(placements)
+    need_break = frame_exhausted or (0.0 < ratio_after < break_ratio)
 
     idx_maps: dict[str, dict[int, int]] = {}
     if need_break:
@@ -92,7 +123,8 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
     sheet_layout.relocate(placements, annotations, template_doc, sheet, margin)
 
     model_code = template_doc.get("model_id", "")
-    logger.info("overlong_fit model=%s factor=%.3f break=%s",
-                model_code, factor, bool(idx_maps))
-    return {"changed": True, "reason": "overlong", "factor": round(factor, 4),
-            "is_break": bool(idx_maps)}
+    logger.info("overlong_fit model=%s factor=%.3f break=%s ratio=%.4f",
+                model_code, factor, bool(idx_maps), ratio_after)
+    return {"changed": True, "reason": "overlong" if overlong else "small_ratio",
+            "factor": round(factor, 4), "is_break": bool(idx_maps),
+            "ratio": round(ratio_after, 4)}
