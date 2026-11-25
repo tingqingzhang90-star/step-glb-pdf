@@ -11,6 +11,7 @@ import glob
 import json
 import os
 
+from core.rebuild_assembly import model_code_candidates
 from web import common
 from web.blueprints.template_helpers import (
     find_template_by_identity, load_template_defaults, load_template_index)
@@ -105,14 +106,19 @@ def coverage():
     rows = []
     for item in enumerate_template_identities():
         base = item["base_model"]
-        step_path = os.path.join(common.OUT_DIR, base, "assembly.step")
-        glb_path = os.path.join(common.OUT_DIR, base, "assembly.glb")
+        model_dir = base
+        for cand in model_code_candidates(base):
+            if os.path.isfile(os.path.join(common.OUT_DIR, cand, "assembly.step")):
+                model_dir = cand
+                break
+        step_path = os.path.join(common.OUT_DIR, model_dir, "assembly.step")
+        glb_path = os.path.join(common.OUT_DIR, model_dir, "assembly.glb")
         model_built = os.path.isfile(step_path)
         # 3D 查看器优先用 GLB(渲染优化),无则退回 STEP;两者都没有(model 未生成)则为 None
         if model_built:
-            model_url = ("/download/%s/assembly.glb" % base
+            model_url = ("/download/%s/assembly.glb" % model_dir
                          if os.path.isfile(glb_path)
-                         else "/download/%s/assembly.step" % base)
+                         else "/download/%s/assembly.step" % model_dir)
         else:
             model_url = None
         rows.append({**item, "model_built": model_built, "model_url": model_url,

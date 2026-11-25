@@ -1400,6 +1400,57 @@ def build_assembly(model_code, motor=None, series=None):
     return result
 
 
+def cached_build_result(model_code, motor=None, series=None):
+    """产物齐全且不旧于源时复用构建结果,跳过一次完整装配。
+
+    build_info.json 由 build_assembly 写出,含选型参数与产物路径;缺它则保守
+    重建,避免把半成品或旧版本产物当缓存返回。
+    """
+    sel = parse_model_code(model_code)
+    if series:
+        series_name = series
+    elif sel["type"].upper() == "E":
+        series_name = f"{sel['series']}直连"
+    else:
+        series_name = f"{sel['series']}折返"
+    config_path = paths.config_path(series_name)
+    if not os.path.isfile(config_path):
+        return None
+
+    sources = [config_path, paths.transform_json(series_name)]
+    for root in (paths.SERIES_ROOT, paths.SHARED_PARTS_DIR):
+        if os.path.isdir(root):
+            for dirpath, _, files in os.walk(root):
+                sources.extend(os.path.join(dirpath, n) for n in files
+                               if n.lower().endswith(".step"))
+    newest_source = max((os.path.getmtime(p) for p in sources
+                         if os.path.isfile(p)), default=0.0)
+
+    for code in model_code_candidates(model_code):
+        model_dir = os.path.join(OUT_DIR, code)
+        products = [os.path.join(model_dir, n)
+                    for n in ("assembly.step", "assembly.glb", "assembly.brep")]
+        if not all(os.path.isfile(p) and os.path.getsize(p) > 0 for p in products):
+            continue
+        if max(os.path.getmtime(p) for p in products) < newest_source:
+            continue
+        info_path = os.path.join(model_dir, "build_info.json")
+        if not os.path.isfile(info_path):
+            continue
+        try:
+            with open(info_path, "r", encoding="utf-8") as f:
+                result = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if motor and result.get("motor") != motor:
+            continue
+        result["cached"] = True
+        result["total_time"] = 0.0
+        result["times"] = {}
+        return result
+    return None
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(description="按选型装配 3D 模型并导出 STEP/GLB")

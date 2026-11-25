@@ -70,7 +70,11 @@ TASK_LOG_DIR = os.path.join(paths.LOG_DIR, "tasks")
 # ===================== 子进程侧:任务分派 =====================
 
 def _run_build(p):
-    """装配构建(STEP/GLB 导出)"""
+    """装配构建(STEP/GLB 导出);产物齐全且未过期时直接复用"""
+    cached = rb.cached_build_result(p["model_code"], motor=p.get("motor"),
+                                    series=p.get("series"))
+    if cached is not None:
+        return cached
     return rb.build_assembly(p["model_code"], motor=p.get("motor"),
                              series=p.get("series"))
 

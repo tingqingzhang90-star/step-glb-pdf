@@ -4,33 +4,78 @@
 挂载到 /api/drawing-view-palette、/api/drawing-view-single。
 OCC 投影走 web.task_pool 子进程。
 """
+import hashlib
+import json
 import os
 from datetime import datetime
 
 from flask import Blueprint, jsonify, request
 
+from core import paths
 from web import common
 from web import task_pool
 
 pool = task_pool.get_pool()
 bp = Blueprint("sw_view", __name__)
 
+_PALETTE_CACHE_DIR = os.path.join(paths.OUT_DIR, "_view_palette_cache")
+
+
+def _shape_signature(shape_path):
+    try:
+        st = os.stat(shape_path)
+    except OSError:
+        return None
+    return "%d-%d" % (st.st_mtime_ns, st.st_size)
+
+
+def _palette_cache_path(model_code, algo, shape_path):
+    from core import drawing_version
+
+    sig = _shape_signature(shape_path)
+    if sig is None:
+        return None
+    raw = "|".join((model_code, algo or "default",
+                    os.path.abspath(shape_path), sig, drawing_version.signature()))
+    name = hashlib.md5(raw.encode("utf-8")).hexdigest()
+    return os.path.join(_PALETTE_CACHE_DIR, name + ".json")
+
+
+def _read_palette_cache(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_palette_cache(path, result):
+    try:
+        os.makedirs(_PALETTE_CACHE_DIR, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+        os.replace(tmp, path)
+    except OSError:
+        # 缓存只是加速手段,磁盘写失败不应阻断出图请求
+        pass
+
 
 def _find_model_shape_path(model_code):
-    """查找模型形状文件路径(优先 STEP,回退 BRep 缓存)"""
-    model_dir = os.path.join(common.OUT_DIR, model_code)
-    step_path = os.path.join(model_dir, "assembly.step")
-    if os.path.isfile(step_path):
-        return step_path
-    brep_path = os.path.join(model_dir, "assembly.brep")
-    if os.path.isfile(brep_path):
-        return brep_path
+    """查找模型形状文件路径(优先 STEP,回退 BRep 缓存),兼容 YRJ 前缀目录"""
+    from core.rebuild_assembly import model_code_candidates
+
+    for code in model_code_candidates(model_code):
+        model_dir = os.path.join(common.OUT_DIR, code)
+        for name in ("assembly.step", "assembly.brep"):
+            p = os.path.join(model_dir, name)
+            if os.path.isfile(p):
+                return p
     return None
 
 
 def _load_series_config(series):
     """按系列找配置:优先 <系列>直连,回退目录下首个 <系列>*.json"""
-    from core import paths
     from core.rebuild_assembly import load_config
 
     primary = f"{series}直连"
@@ -94,9 +139,16 @@ def api_drawing_view_palette(model_code):
     if algo is not None and algo not in ("poly", "algo"):
         return jsonify({"ok": False, "error": f"无效算法: {algo}"}), 400
     try:
-        # key 带 algo:同一型号不同算法的结果不同,不能互相去重
-        result = pool.run("view-palette", "palette:%s:%s" % (model_code, algo or "default"),
-                          {"shape_path": shape_path, "algo": algo})
+        cache_path = _palette_cache_path(model_code, algo, shape_path)
+        result = _read_palette_cache(cache_path) if cache_path else None
+        if result is None:
+            # key 带 algo + 形状指纹:换算法或重建模型都不能复用旧结果
+            dedup_key = "palette:%s:%s:%s" % (
+                model_code, algo or "default", _shape_signature(shape_path) or "none")
+            result = pool.run("view-palette", dedup_key,
+                              {"shape_path": shape_path, "algo": algo})
+            if cache_path:
+                _write_palette_cache(cache_path, result)
         try:
             from drawing import anchor_resolver
             from drawing.dim import dim_envelope

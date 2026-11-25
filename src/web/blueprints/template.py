@@ -4,6 +4,7 @@
 挂载到 /api/drawing-template、/api/drawing-templates、
 /api/template-drawing/{upload,series-models,generate,download,preview}。
 """
+import hashlib
 import json
 import os
 
@@ -24,6 +25,62 @@ def _to_out_rel(relpath):
     if relpath.startswith("output/"):
         relpath = relpath[len("output/"):]
     return relpath
+
+
+def _template_fingerprint(doc):
+    from core import drawing_version
+
+    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, default=str)
+    raw = text + "|" + drawing_version.signature()
+    return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+
+def _shape_signature(path):
+    st = os.stat(path)
+    return "%d-%d" % (st.st_mtime_ns, st.st_size)
+
+
+def _prepare_response(model, source_dir, template_id, unmatched, view_count,
+                      cached=False):
+    return jsonify({
+        "ok": True,
+        "model": model,
+        "source_dir": source_dir,
+        "source": f"{source_dir}/drawing_source.json",
+        "template_id": template_id,
+        "view_count": view_count,
+        "unmatched": unmatched,
+        "cached": cached,
+    })
+
+
+def _cached_prepare(model, template_id, template_doc, shape_path, source_dir):
+    """模板与几何指纹未变且源文件仍在时返回现成响应,否则 None"""
+    source_path = os.path.join(common.OUT_DIR, source_dir, "drawing_source.json")
+    meta_path = os.path.join(common.OUT_DIR, source_dir, "drawing_source.prepare.json")
+    if not (os.path.isfile(source_path) and os.path.isfile(meta_path)):
+        return None
+    try:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if (meta.get("template_id") != template_id
+            or meta.get("template_fingerprint") != _template_fingerprint(template_doc)
+            or meta.get("shape_signature") != _shape_signature(shape_path)):
+        return None
+    return _prepare_response(model, source_dir, template_id,
+                             meta.get("unmatched", []),
+                             len(template_doc.get("views", [])), cached=True)
+
+
+def _write_prepare_meta(model, template_id, template_doc, shape_path, unmatched):
+    meta_path = os.path.join(common.OUT_DIR, model, "drawing_source.prepare.json")
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump({"template_id": template_id,
+                   "template_fingerprint": _template_fingerprint(template_doc),
+                   "shape_signature": _shape_signature(shape_path),
+                   "unmatched": unmatched}, f, ensure_ascii=False)
 
 
 @bp.route("/api/drawing-template", methods=["POST"])
@@ -154,14 +211,7 @@ def api_generate_from_template():
 
 @bp.route("/api/template-drawing/prepare-source", methods=["POST"])
 def api_prepare_source_from_template():
-    """把选定模板重绑到目标型号,产出可直接编辑的 drawing_source.json
-
-    看板「继续标注」的入口。模板里固化的是**模板型号**的边线引用,跨型号直接载入
-    会几何错位,所以这里走与批量出图完全相同的重绑链路(dim_rebind 几何指纹匹配),
-    把标注落到目标型号的边线上并落盘源文件;编辑器载入后即可在原标注基础上继续加注。
-
-    返回 unmatched 供编辑器提示"哪些标注在本型号找不到对应几何,已跳过"。
-    """
+    """重绑模板到目标型号并落盘 drawing_source.json,供编辑器继续标注"""
     body = request.get_json(silent=True) or {}
     template_id = (body.get("template_id") or "").strip()
     model = (body.get("model") or "").strip()
@@ -177,11 +227,16 @@ def api_prepare_source_from_template():
     if err:
         return err
 
-    # 目标型号必须已有几何:否则重绑无从谈起(与看板「生成模型」前置一致)
     try:
         shape_path = frontend_template.find_model_shape(common.OUT_DIR, model)
     except FileNotFoundError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+
+    # 生成侧写在 output/<model>/,前端按同一目录名取回源文件
+    source_dir = model
+    cached = _cached_prepare(model, template_id, template_doc, shape_path, source_dir)
+    if cached is not None:
+        return cached
 
     results, err = th.generate_frontend_batch(template_id, template_doc, [model])
     if err:
@@ -190,23 +245,15 @@ def api_prepare_source_from_template():
     if not r.get("ok"):
         return jsonify({"ok": False, "error": r.get("error") or "重绑生成失败"}), 500
 
-    # 源文件目录名取实际落盘目录(型号可能带/不带 YRJ 前缀),前端据此调
-    # /api/drawing-sources/<dir> 取回原文
-    source_dir = os.path.basename(os.path.dirname(shape_path))
-    # 结果产出后同步到对象存储(若配置 OSS);本地后端为空操作
+    _write_prepare_meta(model, template_id, template_doc, shape_path,
+                        r.get("unmatched", []))
     try:
         storage.publish_dir(os.path.join(common.OUT_DIR, source_dir))
     except Exception:
         pass
-    return jsonify({
-        "ok": True,
-        "model": model,
-        "source_dir": source_dir,
-        "source": f"{source_dir}/drawing_source.json",
-        "template_id": template_id,
-        "view_count": len(template_doc.get("views", [])),
-        "unmatched": r.get("unmatched", []),
-    })
+    return _prepare_response(model, source_dir, template_id,
+                             r.get("unmatched", []),
+                             len(template_doc.get("views", [])))
 
 
 @bp.route("/api/template-drawing/download/<path:relpath>")
