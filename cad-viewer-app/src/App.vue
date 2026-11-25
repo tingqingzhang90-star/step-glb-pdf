@@ -477,6 +477,12 @@
                   </template>
                 </template>
               </g>
+              <!-- 孔组分度圆按普通圆给命中带;置于视图边线之下,孔仍优先被拾取 -->
+              <circle v-for="hit in boltCircleHits" :key="'bolt-hit-' + hit.dimId"
+                      :cx="hit.circle.x" :cy="hit.circle.y" :r="hit.circle.r"
+                      fill="none" vector-effect="non-scaling-stroke" class="dim-hit-circle"
+                      :data-dim-view="hit.viewId" :data-dim-idx="-2" :data-dim-type="'boltCircle'"
+                      :data-bolt-dimid="hit.dimId" />
               <g v-for="pv in placedViews" :key="'hit-'+pv.id" :transform="`translate(${pv.x}, ${pv.y}) scale(${getViewDisplayScale(pv)})`">
                 <template v-for="(seg, i) in pv.edges" :key="`dvh-${i}`">
                   <line v-if="!seg.measure && seg.type === 'line' && activeTool !== 'diameter'" :x1="seg.x1" :y1="seg.y1" :x2="seg.x2" :y2="seg.y2" fill="none" vector-effect="non-scaling-stroke" class="dim-hit-line" :data-dim-view="pv.id" :data-dim-idx="i" :data-dim-type="'edges'" />
@@ -532,6 +538,7 @@
                   <polygon v-if="dimPreview.arrow2" :points="dimPreview.arrow2" class="dim-arrow" />
                   <text :x="dimPreview.textPos.x" :y="dimPreview.textPos.y" :transform="`rotate(${(dimPreview.textAngle || 0) * 180 / Math.PI}, ${dimPreview.textPos.x}, ${dimPreview.textPos.y})`" class="dim-text" text-anchor="middle" dominant-baseline="auto">{{ dimPreview.text }}</text>
                   <text v-if="dimPreview.labelText" :x="dimPreview.labelPos.x" :y="dimPreview.labelPos.y" :transform="`rotate(${(dimPreview.labelAngle || 0) * 180 / Math.PI}, ${dimPreview.labelPos.x}, ${dimPreview.labelPos.y})`" class="dim-text dim-label-text" text-anchor="end" dominant-baseline="auto">{{ dimPreview.labelText }}</text>
+                  <text v-if="dimPreview.labelAfterText" :x="dimPreview.labelAfterPos.x" :y="dimPreview.labelAfterPos.y" :transform="`rotate(${(dimPreview.labelAfterAngle || 0) * 180 / Math.PI}, ${dimPreview.labelAfterPos.x}, ${dimPreview.labelAfterPos.y})`" class="dim-text dim-label-after-text" text-anchor="start" dominant-baseline="auto">{{ dimPreview.labelAfterText }}</text>
                 </template>
               </template>
               <template v-if="dimPreview.type === 'diameter'">
@@ -579,6 +586,7 @@
                   <polygon v-if="dim.arrow2" :points="dim.arrow2" class="dim-arrow" />
                   <text :x="dim.textPos.x" :y="dim.textPos.y" :transform="`rotate(${(dim.textAngle || 0) * 180 / Math.PI}, ${dim.textPos.x}, ${dim.textPos.y})`" class="dim-text" style="cursor: move" text-anchor="middle" dominant-baseline="auto" @mousedown.stop="onDimTextMouseDown($event, dim)">{{ dim.text }}</text>
                   <text v-if="dim.labelText" :x="dim.labelPos.x" :y="dim.labelPos.y" :transform="`rotate(${(dim.labelAngle || 0) * 180 / Math.PI}, ${dim.labelPos.x}, ${dim.labelPos.y})`" class="dim-text dim-label-text" text-anchor="end" dominant-baseline="auto">{{ dim.labelText }}</text>
+                  <text v-if="dim.labelAfterText" :x="dim.labelAfterPos.x" :y="dim.labelAfterPos.y" :transform="`rotate(${(dim.labelAfterAngle || 0) * 180 / Math.PI}, ${dim.labelAfterPos.x}, ${dim.labelAfterPos.y})`" class="dim-text dim-label-after-text" text-anchor="start" dominant-baseline="auto">{{ dim.labelAfterText }}</text>
                 </template>
                 <!-- 直径标注 -->
                 <template v-if="dim.type === 'diameter'">
@@ -771,16 +779,27 @@
             />
           </div>
           <div class="prop-row stacked">
-            <span class="prop-label">伴随文字</span>
+            <span class="prop-label">前置伴随文字</span>
             <el-input
               :model-value="selectedDim.label ?? ''"
               size="small"
-              placeholder='如"行程"、"总长"'
+              placeholder='如"行程"'
               clearable
               @update:model-value="v => applyCadCodes('label', v)"
               @blur="endFieldEdit"
             />
-            <span class="prop-hint">显示在数值左侧,前后端位置一致</span>
+          </div>
+          <div class="prop-row stacked">
+            <span class="prop-label">后置伴随文字</span>
+            <el-input
+              :model-value="selectedDim.labelAfter ?? ''"
+              size="small"
+              placeholder='如"总长"'
+              clearable
+              @update:model-value="v => applyCadCodes('labelAfter', v)"
+              @blur="endFieldEdit"
+            />
+            <span class="prop-hint">分别显示在数值左、右侧,前后端位置一致</span>
           </div>
           <div v-if="selectedDim.type === 'linear' && selectedDim.mode !== 'motor-envelope'" class="prop-row stacked">
             <span class="prop-label">绑定电机包络</span>
@@ -1012,7 +1031,7 @@ const getMotorEnvelope = (view) => motorEnvelope.value[view.name]
 
 const {
   activeTool, diameterSubMode, angleSubMode, centerSubMode, dimHoveredEdge, dimFirstEdge, dimPending, dimPreview, dimDragging,
-  dimensionColor, dimensionColorPresets, dimensions, selectedDimId, renderedDimensions,
+  dimensionColor, dimensionColorPresets, dimensions, selectedDimId, renderedDimensions, boltCircleHits,
   dimHighlightEdges, dimHoveredId, selectedDim, setDimField,
   dimContextMenu, openDimContextMenu, closeDimContextMenu, setDimArrowMode,
   toggleTool, onDimEdgeSelect, onMotorEnvelopePick, onDimMouseDown, onDimTextMouseDown, onDimExtensionHandleDown, onDimDragMove, onGlobalDimMouseUp,
@@ -2112,9 +2131,13 @@ function onAlgoChange() {
   -webkit-user-select: none;
 }
 
-/* 伴随文字标签：与数值同字号,右对齐(末端紧贴间距) */
+/* 伴随文字标签：与数值同字号,前置右对齐、后置左对齐(各自紧贴间距) */
 .dim-label-text {
   text-anchor: end;
+}
+
+.dim-label-after-text {
+  text-anchor: start;
 }
 
 .dimension-group {

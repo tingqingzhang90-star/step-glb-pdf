@@ -44,6 +44,23 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     record: recordHistory
   })
 
+  // 分度圆派生圆:孔组标注持有各孔的边引用,合成圆由 core 实时还原(换型号跟随)。
+  // coords 建在 dimensions 之前,这里回填解析器,使 boltCircle 成为普通边引用的一等公民。
+  coords.setBoltCircleResolver((ref) => {
+    const dim = dimensions.value.find(d => d.id === ref.dimId)
+    if (!dim) return null
+    const base = dimCore.buildBoltCircleRef(dim.groupRefs || dim.refs)
+    if (!base) return null
+    return {
+      ...base,
+      viewId: base.view.id,
+      idx: ref.idx ?? -2,
+      type: 'boltCircle',
+      dimId: ref.dimId,
+      transform: `translate(${base.view.x}, ${base.view.y}) scale(${coords.getViewDisplayScale(base.view)})`
+    }
+  })
+
   const {
     toggleTool, onDimEdgeSelect, onMotorEnvelopePick, updateDimPreviewAt, commitPendingLinear,
     commitAnglePoints, commitCenterMarkGroup, onCenterMarkGroupPick, pickCircleNear, pickBoltCircleNear,
@@ -143,13 +160,31 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     dimensions.value.find(d => d.id === selectedDimId.value) || null
   )
 
+  /** 孔组分度圆的可命中形态:给命中层渲染 10px 透明环带,使虚线圆像普通圆可被选择 */
+  const boltCircleHits = computed(() => {
+    const hits = []
+    for (const dim of dimensions.value) {
+      if (dim.type !== 'center-mark' || !(dim.group || dim.groupCenter)) continue
+      const edge = coords.resolveDimRef({ type: 'boltCircle', dimId: dim.id, idx: -2 })
+      const circ = edge && toCircle(edge.seg)
+      if (!circ) continue
+      const center = coords.getSheetPoint(edge.view, circ.cx, circ.cy)
+      hits.push({
+        dimId: dim.id,
+        viewId: edge.viewId,
+        circle: { x: center.x, y: center.y, r: circ.r * coords.getViewDisplayScale(edge.view) }
+      })
+    }
+    return hits
+  })
+
   /** 属性面板编辑标注字段(customText/label/bind_motor),直接改对象触发重渲染。
    *  文本字段每键触发:只在一段编辑的首次按键记录快照,后续按键合并,撤销时
    *  整段回退;开关字段(bind_motor)每次切换都是离散操作,必须每次都记录。 */
   function setDimField(id, field, value) {
     const dim = dimensions.value.find(d => d.id === id)
     if (!dim || dim[field] === value) return
-    const isText = field === 'customText' || field === 'label'
+    const isText = field === 'customText' || field === 'label' || field === 'labelAfter'
     const sameCtx = fieldEditCtx && fieldEditCtx.id === id && fieldEditCtx.field === field
     if (!isText || !sameCtx) {
       recordHistory()
@@ -359,16 +394,21 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
       const viewId = hit.dataset.dimView
       const idx = parseInt(hit.dataset.dimIdx, 10)
       const type = hit.dataset.dimType
-      const sheetPt = coords.eventToSheetPoint(event)
-      // 命中的短边若被一条共线长边覆盖,优先高亮长边(可直接选中整段)
-      const picked = coords.pickLongestCollinear(viewId, idx, type, sheetPt)
-      const seg = picked.seg || coords.getEdgeByRef(viewId, idx, type)
-      const view = placedViews.value.find(v => v.id === viewId)
-      if (seg && view) {
-        const hover = coords.makeEdgeRef(view, picked.idx, picked.type, seg)
+      let hover = null
+      if (type === 'boltCircle') {
+        hover = coords.resolveDimRef({ viewId, idx, type, dimId: hit.dataset.boltDimid })
+      } else {
+        const sheetPt = coords.eventToSheetPoint(event)
+        // 命中的短边若被一条共线长边覆盖,优先高亮长边(可直接选中整段)
+        const picked = coords.pickLongestCollinear(viewId, idx, type, sheetPt)
+        const seg = picked.seg || coords.getEdgeByRef(viewId, idx, type)
+        const view = placedViews.value.find(v => v.id === viewId)
+        if (seg && view) hover = coords.makeEdgeRef(view, picked.idx, picked.type, seg)
+      }
+      if (hover) {
         // 引用不同才更新(避免重复 set)
         const cur = dimHoveredEdge.value
-        if (!cur || cur.viewId !== viewId || cur.idx !== picked.idx || cur.type !== picked.type) {
+        if (!cur || cur.viewId !== hover.viewId || cur.idx !== hover.idx || cur.type !== hover.type) {
           dimHoveredEdge.value = hover
         }
         updateDimPreviewAt(event)
@@ -445,6 +485,7 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     dimHoveredEdge, dimFirstEdge, dimPending, dimPreview,
     dimensionColor, dimensionColorPresets, dimensions, selectedDimId, dimDragging,
     renderedDimensions, dimHighlightEdges, dimHoveredId, selectedDim, setDimField,
+    boltCircleHits,
     setDimensions,
     dimContextMenu, openDimContextMenu, closeDimContextMenu, setDimArrowMode,
     toggleTool, onDimEdgeSelect, onMotorEnvelopePick, onDimMouseDown, onDimTextMouseDown,

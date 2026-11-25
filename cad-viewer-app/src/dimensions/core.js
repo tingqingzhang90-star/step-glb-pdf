@@ -1357,21 +1357,26 @@ export function createDimensionCore(deps, ctx) {
         geometry.textAngle = linearTextAngle(unit)
       }
     }
-    // 伴随文字标签(label):位置相对数值文字固定偏移(沿尺寸线反方向),
-    // 保证前后端渲染时 label 与 value 的相对位置一致。
-    if (geometry && geometry.textPos && dim.label) {
+    // 伴随文字标签:前置在数值左侧、后置在右侧,沿文字基线偏移,
+    // 保证前后端渲染时标签与数值的相对位置一致。
+    if (geometry && geometry.textPos && (dim.label || dim.labelAfter)) {
       const tp = geometry.textPos
       const ta = geometry.textAngle || 0
-      // 沿文字基线反方向偏移:水平尺寸线label在左,竖直在上方
-      const ux = Math.cos(ta), uy = Math.sin(ta)
+      const ux = Math.cos(ta)
       // 间距随字号成比例(= font_px * PX2MM * label_gap_factor,单位mm),
       // 与后端 dim_label_gap_mm() 公式完全一致
       const labelGapFactor = config.dim.text.label_gap_factor ?? 0.55
       const LABEL_GAP = config.dim.text.font_px * config._px_to_mm_at_96dpi * labelGapFactor
-      geometry.labelText = dim.label
-      // 标签与数值共用同一基线 y(保证等高);仅 x 沿反方向偏移间距
-      geometry.labelPos = { x: tp.x - ux * LABEL_GAP, y: tp.y }
-      geometry.labelAngle = ta
+      if (dim.label) {
+        geometry.labelText = dim.label
+        geometry.labelPos = { x: tp.x - ux * LABEL_GAP, y: tp.y }
+        geometry.labelAngle = ta
+      }
+      if (dim.labelAfter) {
+        geometry.labelAfterText = dim.labelAfter
+        geometry.labelAfterPos = { x: tp.x + ux * LABEL_GAP, y: tp.y }
+        geometry.labelAfterAngle = ta
+      }
     }
 
     return geometry ? { ...geometry, id: dim.id, color: dim.color || '#303133', arrowMode: dim.arrowMode || 'auto', offset: dim.offset } : null

@@ -103,15 +103,17 @@ export function createDimEngine(deps) {
       const db = Math.hypot(mousePos.x - b.x, mousePos.y - b.y)
       pointKind = db < da ? 'end' : 'start'
     }
-    return {
-      viewId: edgeRef.viewId, idx: edgeRef.idx, type: edgeRef.type, pointKind
-    }
+    const ref = { viewId: edgeRef.viewId, idx: edgeRef.idx, type: edgeRef.type, pointKind }
+    // 分度圆靠 dimId 找回来源孔组,缺了它落盘后无法还原
+    if (edgeRef.type === 'boltCircle') ref.dimId = edgeRef.dimId
+    return ref
   }
 
   function isSameDimPoint(refA, refB) {
     return !!refA && !!refB
       && refA.viewId === refB.viewId && refA.idx === refB.idx
-      && refA.type === refB.type && (refA.pointKind || 'center') === (refB.pointKind || 'center')
+      && refA.type === refB.type && refA.dimId === refB.dimId
+      && (refA.pointKind || 'center') === (refB.pointKind || 'center')
   }
 
   function onAnglePointSelect(edgeRef, event) {
@@ -212,13 +214,15 @@ export function createDimEngine(deps) {
   /** 加入/移出一个孔;满 3 个孔起出预览(分度圆 + 各孔径向十字) */
   function onCenterMarkGroupPick(edgeRef) {
     const ref = { viewId: edgeRef.viewId, idx: edgeRef.idx, type: edgeRef.type }
+    if (edgeRef.type === 'boltCircle') ref.dimId = edgeRef.dimId
     let pending = dimPending.value
     if (!pending || pending.mode !== 'bolt-circle') {
       pending = { mode: 'bolt-circle', circles: [] }
       dimPending.value = pending
     }
-    const key = `${ref.viewId}#${ref.idx}#${ref.type}`
-    const at = pending.circles.findIndex(c => `${c.viewId}#${c.idx}#${c.type}` === key)
+    const keyOf = c => `${c.viewId}#${c.idx}#${c.type}#${c.dimId || ''}`
+    const key = keyOf(ref)
+    const at = pending.circles.findIndex(keyOf)
     if (at >= 0) pending.circles.splice(at, 1)
     else pending.circles.push(ref)
     // 孔数不足时 build 返回 null,预览自然清空
@@ -253,20 +257,27 @@ export function createDimEngine(deps) {
     const viewId = hitEl.dataset.dimView
     let idx = parseInt(hitEl.dataset.dimIdx, 10)
     let type = hitEl.dataset.dimType
-    // 命中的短边若被共线长边覆盖,选整段(与 hover 高亮一致);
-    // 覆盖 idx/type,使后续"同一根边"判定也按整段引用
-    const sheetPt = getSvgMousePoint(event)
-    const picked = pickLongestCollinear
-      ? pickLongestCollinear(viewId, idx, type, sheetPt)
-      : { idx, type }
-    idx = picked.idx
-    type = picked.type
-    const seg = picked.seg || getEdgeByRef(viewId, idx, type)
-    if (!seg) return
-    const view = placedViews.value.find(v => v.id === viewId)
-    if (!view) return
-    const edgeRef = makeEdgeRef(view, idx, type, seg)
+    let edgeRef
+    if (type === 'boltCircle') {
+      // 分度圆是孔组标注派生的合成圆,按 dimId 还原成标准圆边引用
+      edgeRef = resolveDimRef({ viewId, idx, type, dimId: hitEl.dataset.boltDimid })
+    } else {
+      // 命中的短边若被共线长边覆盖,选整段(与 hover 高亮一致);
+      // 覆盖 idx/type,使后续"同一根边"判定也按整段引用
+      const sheetPt = getSvgMousePoint(event)
+      const picked = pickLongestCollinear
+        ? pickLongestCollinear(viewId, idx, type, sheetPt)
+        : { idx, type }
+      idx = picked.idx
+      type = picked.type
+      const seg = picked.seg || getEdgeByRef(viewId, idx, type)
+      if (!seg) return
+      const view = placedViews.value.find(v => v.id === viewId)
+      if (!view) return
+      edgeRef = makeEdgeRef(view, idx, type, seg)
+    }
     if (!edgeRef) return
+    const { seg, view } = edgeRef
 
     // 中心夹角已选齐三点:这次点击只用来按鼠标位置定半径并落位
     if (dimPending.value?.mode === 'angle-points' && dimPending.value.points.length >= 2) {

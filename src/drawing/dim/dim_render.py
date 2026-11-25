@@ -107,24 +107,28 @@ def _mark_half_px(seg, placement):
     return circ["r"] * placement["scale"] + 0.2 / (placement["k"] or 1.0)
 
 
-def _texts_and_final(prims, text, custom_text, label=None):
+def _texts_and_final(prims, text, custom_text, label=None, label_after=None):
     if custom_text:
         prims["text"] = custom_text
         for t in prims.get("texts", []):
             t["text"] = custom_text
-    # 伴随文字标签(label):在每个数值文字左侧沿基线反方向固定偏移,
-    # 与前端 core.js renderDimension 中 labelPos 计算保持一致。
-    if label:
+    # 伴随文字标签:前置在数值左侧、后置在右侧,沿基线固定偏移,
+    # 与前端 core.js renderDimension 中 labelPos/labelAfterPos 计算保持一致。
+    if label or label_after:
         texts = prims.setdefault("texts", [])
         # 注意:遍历快照,不能边遍历边向 texts.append,否则无限循环
         for vt in list(texts):
             vp = vt["pos"]
             va = vt["angle"]
-            # 标签与数值共用同一基线 y(保证等高);仅 x 沿反方向偏移间距
-            lx = vp[0] - math.cos(va) * LABEL_GAP
-            ly = vp[1]
-            texts.append({"pos": (lx, ly), "text": label,
-                          "angle": va, "anchor": "end"})
+            # 标签与数值共用同一基线 y(保证等高);仅 x 沿基线偏移间距
+            if label:
+                lx = vp[0] - math.cos(va) * LABEL_GAP
+                texts.append({"pos": (lx, vp[1]), "text": label,
+                              "angle": va, "anchor": "end"})
+            if label_after:
+                rx = vp[0] + math.cos(va) * LABEL_GAP
+                texts.append({"pos": (rx, vp[1]), "text": label_after,
+                              "angle": va, "anchor": "start"})
     return prims
 
 
@@ -215,6 +219,7 @@ def build_dim_primitives(ann, segs, views):
     dtype = ann.get("type")
     custom = ann.get("customText") or None
     label = ann.get("label") or None
+    label_after = ann.get("labelAfter") or None
 
     if dtype == "linear":
         mode = ann.get("mode") or "single"
@@ -248,7 +253,7 @@ def build_dim_primitives(ann, segs, views):
         return None
     if prims is None:
         return None
-    return _texts_and_final(prims, prims.get("text"), custom, label)
+    return _texts_and_final(prims, prims.get("text"), custom, label, label_after)
 
 
 def _linear_single(ann, segs, views):

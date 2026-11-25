@@ -38,6 +38,7 @@ export function buildDrawingDocument({ sheetSize, sheetWidth, sheetHeight, model
       text: dim.text,
       customText: dim.customText ?? null,
       label: dim.label ?? null,
+      labelAfter: dim.labelAfter ?? null,
       bind_motor: dim.bind_motor ?? false,
       refs: dim.refs ?? [],
       // 孔组/特殊模式字段:不落盘的话换型号重绑会当成普通标注处理

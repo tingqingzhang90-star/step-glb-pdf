@@ -3,6 +3,13 @@ import { ref } from 'vue'
 
 export function useSheetCoords({ placedViews }) {
   const svgRef = ref(null)
+  // 分度圆是孔组标注派生的合成圆,不在视图边线里。解析器由 useDimensions 注入
+  // (coords 先于 dimensions/core 创建,放标注侧避免循环依赖)。
+  let boltCircleResolver = null
+
+  function setBoltCircleResolver(fn) {
+    boltCircleResolver = fn
+  }
 
   /** 鼠标事件 → 图纸坐标(含 viewBox 逆变换) */
   function eventToSheetPoint(event) {
@@ -63,7 +70,10 @@ export function useSheetCoords({ placedViews }) {
   }
 
   /** 根据引用取边线数据 */
-  function getEdgeByRef(viewId, idx, type) {
+  function getEdgeByRef(viewId, idx, type, dimId) {
+    if (type === 'boltCircle') {
+      return boltCircleResolver?.({ viewId, idx, type, dimId })?.seg || null
+    }
     const view = placedViews.value.find(v => v.id === viewId)
     if (!view) return null
     const list = type === 'hiddenEdges' ? view.hiddenEdges : view.edges
@@ -86,8 +96,11 @@ export function useSheetCoords({ placedViews }) {
     return view.bbox && view.bbox.scale ? view.bbox.scale : 1
   }
 
-  /** edgeRef → 持久化引用 {viewId, idx, type} */
+  /** edgeRef → 持久化引用 {viewId, idx, type};分度圆额外带 dimId 指向来源孔组 */
   function edgeRefData(edgeRef) {
+    if (edgeRef.type === 'boltCircle') {
+      return { viewId: edgeRef.viewId, idx: edgeRef.idx, type: edgeRef.type, dimId: edgeRef.dimId }
+    }
     return { viewId: edgeRef.viewId, idx: edgeRef.idx, type: edgeRef.type }
   }
 
@@ -107,6 +120,7 @@ export function useSheetCoords({ placedViews }) {
 
   function resolveDimRef(ref) {
     if (!ref) return null
+    if (ref.type === 'boltCircle') return boltCircleResolver?.(ref) || null
     const view = placedViews.value.find(v => v.id === ref.viewId)
     if (!view) return null
     return makeEdgeRef(view, ref.idx, ref.type)
@@ -164,6 +178,7 @@ export function useSheetCoords({ placedViews }) {
   return {
     svgRef, eventToSheetPoint, isPointerOverSheet, findViewAtPoint, viewSheetRect,
     getEdgeByRef, getViewDisplayScale, getSheetPoint, getViewMmScale,
-    edgeRefData, makeEdgeRef, resolveDimRef, screenPxToSheet, pickLongestCollinear
+    edgeRefData, makeEdgeRef, resolveDimRef, screenPxToSheet, pickLongestCollinear,
+    setBoltCircleResolver
   }
 }
