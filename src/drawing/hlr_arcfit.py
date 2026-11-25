@@ -226,7 +226,11 @@ CORNER_SPLIT_ANGLE = math.radians(25.0)  # 相邻段方向差超过该值视为�
 # 分离弧段与直边;再用累计转角下限排除噪声级的短伪弧。
 _ARC_PEAK_RATIO = 0.25             # 单弦转角 > 峰值×该系数判为弧段
 _ARC_MIN_TURN = math.radians(1.0)  # 数值噪声地板
-_ARC_MIN_SPAN = math.radians(20.0)  # 弧区累计转角下限,滤掉噪声级伪弧
+# 弧区累计转角下限:只需高于直线数值噪声(峰值 < 1° 已被上面过滤)。
+# 旧值 20° 会把"大直线 + 小圆角(<20°)"整条链当成直边合并为一条 line,
+# 前端因共线把它当成同一根边选中,高亮跨越圆角区。6° 对应两段 3° 弦,
+# 足以与噪声区分,又不会把单拐角误判为弧(单拐角切不出子链,见 _split_mixed)。
+_ARC_MIN_SPAN = math.radians(6.0)
 _STRAIGHT_TURN_RATIO = 0.25        # 段转角 < 峰值×该系数视为直边(方向恒定)
 
 
@@ -295,17 +299,21 @@ def _split_mixed_straight_arc(chain):
     last_cut = 0
     cuts = set()
     for start, end in _arc_zones(is_arc):
+        # 弧区两侧切点各自独立判定:链首/链尾若有真直边才在那侧切。
+        # 不能因链首无直边就 continue 掉整个弧区——否则"纯圆角 + 一条
+        # 超长直边"的链(弧区覆盖除长直弦外的全部弦)会把链尾直边一起放过,
+        # 前端 toLineSeg 再把整条当直线,高亮跨过圆角(真实 H2K4 前视图)。
         left, right = start + 1, end + 1
-        # 弧区贴着链首/链尾:端点弦转角须明显小于弧内峰值才算直边
         if start == 0 and abs(turns[0]) >= peak * 0.75:
-            continue
+            left = None
         if end == len(turns) - 1 and abs(turns[-1]) >= peak * 0.75:
-            continue
-        if left <= last_cut or right >= m or left >= right:
-            continue
-        cuts.add(left)
-        cuts.add(right)
-        last_cut = right
+            right = None
+        for cut in (left, right):
+            if cut is None or cut <= last_cut or cut >= m:
+                continue
+            cuts.add(cut)
+        if right is not None:
+            last_cut = max(last_cut, right)
     if not cuts:
         return [chain]
 
@@ -362,7 +370,15 @@ def _merge_single_chain(chain, straight_tol):
     total = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
     # 垂距小 + 弧长约等于弦长才算直线:薄片/重叠边会走出"折返路径",垂距同样
     # 很小但弧长远大于弦长,若直接合并成首尾直线会整段丢掉折返部分。
-    if _deviation(pts, p1, p2) <= straight_tol and total <= chord * 1.05 + straight_tol:
+    # 再加"链内累计转角"保护:小圆角(<弧区拆分下限)的弦转角虽被噪声阈值
+    # 过滤,但整段累计仍显著;若把它并成一条 line,前端共线选择会把两侧
+    # 直边当同一根边,高亮跨过圆角。累计超过下限的链一律保留 polyline。
+    turns = _chain_turns(chain)
+    turn_span = sum(abs(t) for t in turns)
+    is_straight = (_deviation(pts, p1, p2) <= straight_tol
+                   and total <= chord * 1.05 + straight_tol
+                   and turn_span <= _ARC_MIN_SPAN)
+    if is_straight:
         dx, dy = p2[0] - p1[0], p2[1] - p1[1]
         if abs(dy) < 0.1:
             orientation = "horizontal"

@@ -2,6 +2,8 @@
 // 与 buildDrawingDocument 互逆:序列化出去的 doc,这里能原样灌回画布。
 // 视图几何(edges/hiddenEdges/bbox/contentBBox)直接还原,无需后端重新投影。
 
+import { splitArcLineEdges } from './splitArcLineChain.js'
+
 export function parseDrawingDocument(raw) {
   const doc = typeof raw === 'string' ? JSON.parse(raw) : raw
   if (!doc || typeof doc !== 'object') throw new Error('源文件格式无效(应为 JSON 对象)')
@@ -17,8 +19,8 @@ export function parseDrawingDocument(raw) {
     name: v.source_view,
     label: v.label,
     group: v.group ?? null,
-    edges: v.edges || [],
-    hiddenEdges: v.hidden_edges || [],
+    edges: splitArcLineEdges(v.edges),
+    hiddenEdges: splitArcLineEdges(v.hidden_edges),
     bbox: v.bbox || null,
     contentBBox: v.contentBBox || null,
     x: v.x,

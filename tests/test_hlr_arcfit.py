@@ -249,6 +249,21 @@ def test_short_straight_one_chord_each_sides_of_fillet():
     assert "horizontal" in orientations and "vertical" in orientations, out
 
 
+def test_small_arc_between_long_lines_not_merged_into_one_line():
+    # 大直线 + 小圆角(15° < 旧 20° 下限) + 大直线:旧算法不拆弧区,且因垂距
+    # < straight_tol 把整条链合并为一条 line,前端共线选择会横跨圆角选中。
+    # 现在弧区应被拆开,两条长直边各自独立 line,不会被一条跨弧 line 顶替。
+    chain = fillet_chain(r=20.0, sweep=15.0, step=5.0, lead=40.0, tail=40.0)
+    subs = assert_split_keeps_geometry(chain)
+    assert len(subs) >= 3, [len(s) for s in subs]
+    out = fit_circular_features(chain, min_points=4, max_radius=1e4,
+                                sagitta_tol=0.15, straight_tol=0.2)
+    lines = [s for s in out if s["type"] == "line"]
+    # 横边、斜边各自独立成 line,不能合成一条跨过圆角的 line
+    assert len(lines) == 2, out
+    assert all(math.hypot(s["x2"] - s["x1"], s["y2"] - s["y1"]) < 45 for s in lines), out
+
+
 def test_pure_arc_is_not_split_despite_full_arc_zone():
     # 纯圆弧转角处处等大(无"半转角"过渡段),不能误切出首尾直边
     arc = poly_chain(arc_pts(0, 0, 40, 12, 0.0, math.radians(120)))

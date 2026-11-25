@@ -166,9 +166,16 @@ export function useSheetCoords({ placedViews }) {
       // 共线:命中边两端到该边所在直线的距离都在容差内
       const dist = (px, py) => Math.abs((px - e.x1) * euy - (py - e.y1) * eux)
       if (dist(hx1, hy1) > tol || dist(hx2, hy2) > tol) continue
+      // 沿共线轴比较两段区间:只有重叠或首尾相接的同一段直边才替换。
+      // 小圆角会把两条本不相连的直边拉到同一条无穷直线上(圆角外凸量 < tol),
+      // 若只判共线+鼠标落点,短边会被跨圆角的长边替换,高亮/标注跨越弧区。
+      const proj = (px, py) => ((px - e.x1) * ex + (py - e.y1) * ey) / (elen * elen)
+      const th1 = proj(hx1, hy1), th2 = proj(hx2, hy2)
+      const overlapPad = tol / elen
+      if (Math.max(th1, th2) < -overlapPad || Math.min(th1, th2) > 1 + overlapPad) continue
       // 鼠标投影落在该段范围内(含容差),保证选中的是鼠标所指那一段
-      const t = ((lx - e.x1) * ex + (ly - e.y1) * ey) / (elen * elen)
-      if (t < -tol / elen || t > 1 + tol / elen) continue
+      const t = proj(lx, ly)
+      if (t < -overlapPad || t > 1 + overlapPad) continue
       best = { idx: i, type, seg: e }
       bestLen = elen
     }
