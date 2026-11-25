@@ -212,18 +212,29 @@ export function createDimensionCore(deps, ctx) {
   function getParallelOffsetFromMouse(edgeRef1, edgeRef2, mousePos) {
     if (!edgeRef1 || !edgeRef2 || !mousePos) return 50
     const { seg: seg1, view: view1 } = edgeRef1
-    const { seg: seg2, view: view2 } = edgeRef2
     const line1 = toLineSeg(seg1)
+    if (!line1 || !view1) return 50
+    const { seg: seg2, view: view2 } = edgeRef2
     const line2 = toLineSeg(seg2)
-    if (!line1 || !line2 || !view1 || !view2) return 50
+    if (!line2 || !view2) return 50
     const p1 = getSheetPoint(view1, line1.x1, line1.y1)
     const p2 = getSheetPoint(view1, line1.x2, line1.y2)
     const q1 = getSheetPoint(view2, line2.x1, line2.y1)
+    const q2 = getSheetPoint(view2, line2.x2, line2.y2)
     const dir = lineBasis(p1, p2)
     if (!dir) return 50
-    // offset 是尺寸线沿被测边方向的滑动量；以第二条边在第一条边上的垂足为原点，
-    // 才能让尺寸线精确跟随鼠标，而不是被第一条边的端点位置带偏。
-    const start = closestPointOnLine(q1.x, q1.y, p1.x, p1.y, p2.x, p2.y)
+    // offset 是 dimBase 相对渲染 start 的滑动量。start 不是简单的边1中点 m1,
+    // 而是 mid - normal*distance/2(见 buildLinearParallelGeometry):两边中点
+    // 沿边方向不对齐时 start 与 m1 可差几 mm(599 标注差 8.935),用 m1 当基准
+    // 拖动后鼠标仍与尺寸线错开同样距离。这里用与渲染完全相同的 start 公式,
+    // 才让放置/拖拽/渲染三者一致,鼠标始终贴着尺寸线。
+    const m1 = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }
+    const m2 = { x: (q1.x + q2.x) / 2, y: (q1.y + q2.y) / 2 }
+    let normal = dir.perp
+    let distance = (m2.x - m1.x) * normal.x + (m2.y - m1.y) * normal.y
+    if (distance < 0) { normal = { x: -normal.x, y: -normal.y }; distance = -distance }
+    const mid = { x: (m1.x + m2.x) / 2, y: (m1.y + m2.y) / 2 }
+    const start = { x: mid.x - normal.x * distance / 2, y: mid.y - normal.y * distance / 2 }
     const raw = (mousePos.x - start.x) * dir.unit.x + (mousePos.y - start.y) * dir.unit.y
     return raw
   }
