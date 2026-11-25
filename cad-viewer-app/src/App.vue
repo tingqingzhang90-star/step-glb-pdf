@@ -548,12 +548,16 @@
                   <line :x1="dimPreview.leaderBend.x" :y1="dimPreview.leaderBend.y" :x2="dimPreview.leaderEnd.x" :y2="dimPreview.leaderEnd.y" class="dim-line" />
                   <polygon v-if="dimPreview.arrow" :points="dimPreview.arrow" class="dim-arrow" />
                   <text :x="dimPreview.textPos.x" :y="dimPreview.textPos.y" class="dim-text" text-anchor="start" dominant-baseline="auto">{{ dimPreview.text }}</text>
+                  <text v-if="dimPreview.labelText" :x="dimPreview.labelPos.x" :y="dimPreview.labelPos.y" class="dim-text dim-label-text" text-anchor="end" dominant-baseline="auto">{{ dimPreview.labelText }}</text>
+                  <text v-if="dimPreview.labelAfterText" :x="dimPreview.labelAfterPos.x" :y="dimPreview.labelAfterPos.y" class="dim-text dim-label-after-text" text-anchor="start" dominant-baseline="auto">{{ dimPreview.labelAfterText }}</text>
                 </template>
                 <template v-else>
                   <!-- 直线模式:贯穿圆心 -->
                   <line :x1="dimPreview.leaderStart.x" :y1="dimPreview.leaderStart.y" :x2="dimPreview.leaderEnd.x" :y2="dimPreview.leaderEnd.y" class="dim-line" />
                   <polygon v-if="dimPreview.arrow" :points="dimPreview.arrow" class="dim-arrow" />
                   <text :x="dimPreview.textPos.x" :y="dimPreview.textPos.y" :transform="`rotate(${dimPreview.textAngle * 180 / Math.PI}, ${dimPreview.textPos.x}, ${dimPreview.textPos.y})`" class="dim-text" text-anchor="start" dominant-baseline="auto">{{ dimPreview.text }}</text>
+                  <text v-if="dimPreview.labelText" :x="dimPreview.labelPos.x" :y="dimPreview.labelPos.y" :transform="`rotate(${((dimPreview.labelAngle || 0) * 180 / Math.PI)}, ${dimPreview.labelPos.x}, ${dimPreview.labelPos.y})`" class="dim-text dim-label-text" text-anchor="end" dominant-baseline="auto">{{ dimPreview.labelText }}</text>
+                  <text v-if="dimPreview.labelAfterText" :x="dimPreview.labelAfterPos.x" :y="dimPreview.labelAfterPos.y" :transform="`rotate(${((dimPreview.labelAfterAngle || 0) * 180 / Math.PI)}, ${dimPreview.labelAfterPos.x}, ${dimPreview.labelAfterPos.y})`" class="dim-text dim-label-after-text" text-anchor="start" dominant-baseline="auto">{{ dimPreview.labelAfterText }}</text>
                 </template>
               </template>
               <template v-if="dimPreview.type === 'angle'">
@@ -600,12 +604,16 @@
                     <polygon v-if="dim.arrow" :points="dim.arrow" class="dim-arrow" />
                     <!-- 引线折线模式:文字不支持单独拖动,按下即拖整条标注(与引线一致) -->
                     <text :x="dim.textPos.x" :y="dim.textPos.y" class="dim-text" style="cursor: move" text-anchor="start" dominant-baseline="auto" @mousedown.stop="onDimMouseDown($event, dim)">{{ dim.text }}</text>
+                    <text v-if="dim.labelText" :x="dim.labelPos.x" :y="dim.labelPos.y" class="dim-text dim-label-text" text-anchor="end" dominant-baseline="auto">{{ dim.labelText }}</text>
+                    <text v-if="dim.labelAfterText" :x="dim.labelAfterPos.x" :y="dim.labelAfterPos.y" class="dim-text dim-label-after-text" text-anchor="start" dominant-baseline="auto">{{ dim.labelAfterText }}</text>
                   </template>
                   <template v-else>
                     <line :x1="dim.leaderStart.x" :y1="dim.leaderStart.y" :x2="dim.leaderEnd.x" :y2="dim.leaderEnd.y" class="dim-line" />
                     <line :x1="dim.leaderStart.x" :y1="dim.leaderStart.y" :x2="dim.leaderEnd.x" :y2="dim.leaderEnd.y" class="dim-hit-stroke" />
                     <polygon v-if="dim.arrow" :points="dim.arrow" class="dim-arrow" />
                     <text :x="dim.textPos.x" :y="dim.textPos.y" :transform="`rotate(${dim.textAngle * 180 / Math.PI}, ${dim.textPos.x}, ${dim.textPos.y})`" class="dim-text" style="cursor: move" text-anchor="start" dominant-baseline="auto" @mousedown.stop="onDimTextMouseDown($event, dim)">{{ dim.text }}</text>
+                    <text v-if="dim.labelText" :x="dim.labelPos.x" :y="dim.labelPos.y" :transform="`rotate(${((dim.labelAngle || 0) * 180 / Math.PI)}, ${dim.labelPos.x}, ${dim.labelPos.y})`" class="dim-text dim-label-text" text-anchor="end" dominant-baseline="auto">{{ dim.labelText }}</text>
+                    <text v-if="dim.labelAfterText" :x="dim.labelAfterPos.x" :y="dim.labelAfterPos.y" :transform="`rotate(${((dim.labelAfterAngle || 0) * 180 / Math.PI)}, ${dim.labelAfterPos.x}, ${dim.labelAfterPos.y})`" class="dim-text dim-label-after-text" text-anchor="start" dominant-baseline="auto">{{ dim.labelAfterText }}</text>
                   </template>
                 </template>
                 <!-- 角度标注 -->

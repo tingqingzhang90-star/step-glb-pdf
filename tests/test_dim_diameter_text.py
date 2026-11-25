@@ -116,3 +116,18 @@ def test_leader_custom_text_and_underline_width():
                                    100.0 - (200.0 + underline_w(dia_text))),
          "textLeft": {"x": 200.0, "y": 300.0}}, seg, view)
     assert base["text"].startswith("ø")
+
+
+def test_custom_text_keeps_diameter_symbol():
+    """未自带直径符号时自动补 ø,避免自定义文字把 ø 整串替换掉"""
+    ann = {"leaderAngle": 0.0, "customText": "行程"}
+    prims = dim_render._diameter(ann, _circle_seg(), _view())
+    assert prims["text"] == "ø行程"
+    assert prims["texts"][0]["text"] == "ø行程"
+
+
+def test_leader_custom_text_keeps_diameter_symbol():
+    ann = {"diameterMode": "leader", "textLeft": {"x": 150.0, "y": 60.0},
+           "customText": "总长"}
+    prims = dim_render._diameter_leader(ann, _circle_seg(), _view())
+    assert prims["text"] == "ø总长"

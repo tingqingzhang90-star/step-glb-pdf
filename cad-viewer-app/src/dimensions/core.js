@@ -766,7 +766,14 @@ export function createDimensionCore(deps, ctx) {
     return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArc} ${sweep} ${x2.toFixed(2)} ${y2.toFixed(2)}`
   }
 
-  function buildDiameterGeometry(edgeRef, angle = -Math.PI / 4, leaderLength = 30, textSlide = 0) {
+  const DIAMETER_TEXT_SYMBOLS = ['ø', 'Ø', '⌀', 'Φ', 'φ']
+  function diameterDisplayText(customText, mmVal) {
+    const custom = String(customText || '').trim()
+    if (!custom) return `ø${formatMm(mmVal)}`
+    return DIAMETER_TEXT_SYMBOLS.some(symbol => custom.includes(symbol)) ? custom : `ø${custom}`
+  }
+
+  function buildDiameterGeometry(edgeRef, angle = -Math.PI / 4, leaderLength = 30, textSlide = 0, customText = '') {
     if (!edgeRef) return null
     const { seg, view } = edgeRef
     const circ = toCircle(seg)
@@ -790,7 +797,7 @@ export function createDimensionCore(deps, ctx) {
     const perpUp2 = { x: dir.y, y: -dir.x }
     const perp = perpUp1.y <= perpUp2.y ? perpUp1 : perpUp2
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = `ø${formatMm(mmVal)}`
+    const text = diameterDisplayText(customText, mmVal)
     const textW = measureTextWidth(text)
     // textSlide:用户沿直径线拖动文字的附加位移(正 = 朝线尾/外侧方向),默认 0 = 贴线尾。
     // 与后端 _diameter 使用同一公式,否则编辑器里拖过的文字与导出 PDF 位置对不上
@@ -912,7 +919,7 @@ export function createDimensionCore(deps, ctx) {
     // 文字支持自定义全文(如 "12x ø13.5 贯穿"):前缀计数 + 直径值 + 后缀说明,
     // 下划线(水平搁置线)长度必须按全文估算,否则线比文字短
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = (customText && customText.trim()) ? customText : `ø${formatMm(mmVal)}`
+    const text = diameterDisplayText(customText, mmVal)
     const textW = measureTextWidth(text) + 4   // 小余量,搁置线略长于文字
 
     // 引线长度限位:文字放得太远时把整个标注拉近圆(预览/拖拽/渲染统一生效)。
@@ -989,7 +996,7 @@ export function createDimensionCore(deps, ctx) {
     const cx = view.x + circ.cx * getViewDisplayScale(view)
     const cy = view.y + circ.cy * getViewDisplayScale(view)
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = (customText && customText.trim()) ? customText : `ø${formatMm(mmVal)}`
+    const text = diameterDisplayText(customText, mmVal)
     const bendX = textLeft.x + measureTextWidth(text) + 4
     const bendY = textLeft.y + LEADER_TEXT_GAP
     return Math.atan2(cy - bendY, cx - bendX)
@@ -1022,7 +1029,7 @@ export function createDimensionCore(deps, ctx) {
     const cy = view.y + circ.cy * getViewDisplayScale(view)
     const r = circ.r * getViewDisplayScale(view)
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = (customText && customText.trim()) ? customText : `ø${formatMm(mmVal)}`
+    const text = diameterDisplayText(customText, mmVal)
     const w = measureTextWidth(text) + 4
     const dx = textLeft.x + w - cx
     const dy = textLeft.y + LEADER_TEXT_GAP - cy
@@ -1327,7 +1334,7 @@ export function createDimensionCore(deps, ctx) {
             dim.customText || '')
         } else {
           geometry = buildDiameterGeometry(ref, dim.leaderAngle, dim.leaderLength,
-            dim.textSlide || 0)
+            dim.textSlide || 0, dim.customText || '')
         }
       }
     } else if (dim.type === 'angle') {
@@ -1338,7 +1345,7 @@ export function createDimensionCore(deps, ctx) {
         : buildAngleGeometry(resolveDimRef(dim.refs[0]), resolveDimRef(dim.refs[1]), dim.radius)
     }
 
-    if (dim.customText != null && dim.customText !== '') {
+    if (geometry && dim.type !== 'diameter' && dim.customText != null && dim.customText !== '') {
       geometry.text = dim.customText
     }
     // 拖动过的文字按 textSlide 沿尺寸线滑动(存于标注数据,随模板持久化)
@@ -1357,24 +1364,35 @@ export function createDimensionCore(deps, ctx) {
         geometry.textAngle = linearTextAngle(unit)
       }
     }
-    // 伴随文字标签:前置在数值左侧、后置在右侧,沿文字基线偏移,
-    // 保证前后端渲染时标签与数值的相对位置一致。
+    // 伴随文字沿文字基线放在数值前后,起止点按实际字宽计算;
+    // 竖直标注时 cos(textAngle) 接近 0,只按 x 偏移会与数值重合。
     if (geometry && geometry.textPos && (dim.label || dim.labelAfter)) {
       const tp = geometry.textPos
       const ta = geometry.textAngle || 0
       const ux = Math.cos(ta)
+      const uy = Math.sin(ta)
+      const textW = measureTextWidth(geometry.text)
+      const isDiameter = dim.type === 'diameter'
+      const startOffset = isDiameter ? 0 : -textW / 2
+      const endOffset = isDiameter ? textW : textW / 2
       // 间距随字号成比例(= font_px * PX2MM * label_gap_factor,单位mm),
       // 与后端 dim_label_gap_mm() 公式完全一致
       const labelGapFactor = config.dim.text.label_gap_factor ?? 0.55
       const LABEL_GAP = config.dim.text.font_px * config._px_to_mm_at_96dpi * labelGapFactor
       if (dim.label) {
         geometry.labelText = dim.label
-        geometry.labelPos = { x: tp.x - ux * LABEL_GAP, y: tp.y }
+        geometry.labelPos = {
+          x: tp.x + ux * (startOffset - LABEL_GAP),
+          y: tp.y + uy * (startOffset - LABEL_GAP)
+        }
         geometry.labelAngle = ta
       }
       if (dim.labelAfter) {
         geometry.labelAfterText = dim.labelAfter
-        geometry.labelAfterPos = { x: tp.x + ux * LABEL_GAP, y: tp.y }
+        geometry.labelAfterPos = {
+          x: tp.x + ux * (endOffset + LABEL_GAP),
+          y: tp.y + uy * (endOffset + LABEL_GAP)
+        }
         geometry.labelAfterAngle = ta
       }
     }

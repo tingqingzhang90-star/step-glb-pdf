@@ -37,6 +37,14 @@ def _ensure_font():
     _FONT_READY = True
 
 
+def _measure_text_width(text):
+    try:
+        _ensure_font()
+        return stringWidth(text, _CN_FONT, dim_text_font_mm())
+    except Exception:
+        return estimate_text_width(text)
+
+
 def _hex_rgb(color):
     c = color or DEFAULT_DIM_COLOR
     try:
@@ -108,27 +116,36 @@ def _mark_half_px(seg, placement):
 
 
 def _texts_and_final(prims, text, custom_text, label=None, label_after=None):
+    display_text = text
     if custom_text:
+        display_text = custom_text
         prims["text"] = custom_text
         for t in prims.get("texts", []):
             t["text"] = custom_text
-    # 伴随文字标签:前置在数值左侧、后置在右侧,沿基线固定偏移,
-    # 与前端 core.js renderDimension 中 labelPos/labelAfterPos 计算保持一致。
+    # 伴随文字沿文字基线放在数值前后,起止点按实际字宽算;
+    # 竖直标注的 cos(angle) 接近 0,只按 x 偏移会与数值重合。
     if label or label_after:
         texts = prims.setdefault("texts", [])
+        text_w = _measure_text_width(display_text) if display_text else 0.0
         # 注意:遍历快照,不能边遍历边向 texts.append,否则无限循环
         for vt in list(texts):
             vp = vt["pos"]
             va = vt["angle"]
-            # 标签与数值共用同一基线 y(保证等高);仅 x 沿基线偏移间距
+            ux, uy = math.cos(va), -math.sin(va)
+            if vt.get("anchor") == "start":
+                start_offset, end_offset = 0.0, text_w
+            elif vt.get("anchor") == "end":
+                start_offset, end_offset = -text_w, 0.0
+            else:
+                start_offset, end_offset = -text_w / 2, text_w / 2
             if label:
-                lx = vp[0] - math.cos(va) * LABEL_GAP
-                texts.append({"pos": (lx, vp[1]), "text": label,
-                              "angle": va, "anchor": "end"})
+                texts.append({"pos": (vp[0] + ux * (start_offset - LABEL_GAP),
+                                      vp[1] + uy * (start_offset - LABEL_GAP)),
+                              "text": label, "angle": va, "anchor": "end"})
             if label_after:
-                rx = vp[0] + math.cos(va) * LABEL_GAP
-                texts.append({"pos": (rx, vp[1]), "text": label_after,
-                              "angle": va, "anchor": "start"})
+                texts.append({"pos": (vp[0] + ux * (end_offset + LABEL_GAP),
+                                      vp[1] + uy * (end_offset + LABEL_GAP)),
+                              "text": label_after, "angle": va, "anchor": "start"})
     return prims
 
 
@@ -217,7 +234,8 @@ def build_dim_primitives(ann, segs, views):
         或 None(几何构建失败)
     """
     dtype = ann.get("type")
-    custom = ann.get("customText") or None
+    # 直径文字已由 builder 统一生成(保留 ø),这里不再用原始 customText 覆盖
+    custom = None if dtype == "diameter" else ann.get("customText") or None
     label = ann.get("label") or None
     label_after = ann.get("labelAfter") or None
 
@@ -530,6 +548,16 @@ def _bolt_circle_seg(segs, views):
     return {"type": "circle", "cx": cx, "cy": cy, "r": r, "meta": meta}
 
 
+_DIAMETER_SYMBOLS = ("ø", "Ø", "⌀", "Φ", "φ")
+
+
+def _diameter_text(custom_text, mm_val):
+    custom = str(custom_text or "").strip()
+    if not custom:
+        return f"ø{format_mm(mm_val)}"
+    return custom if any(symbol in custom for symbol in _DIAMETER_SYMBOLS) else f"ø{custom}"
+
+
 def _diameter(ann, seg, view):
     circ = to_circle(seg)
     if not circ or not view:
@@ -551,7 +579,7 @@ def _diameter(ann, seg, view):
     perp = perp1 if perp1[1] <= perp2[1] else perp2
     radius = (circ.get("meta") or {}).get("radius")
     mm_val = radius * 2 if radius else circ["r"] * 2 / (view["k"] or 1.0)
-    text = f"ø{format_mm(mm_val)}"
+    text = _diameter_text(ann.get("customText"), mm_val)
     text_angle = angle + math.pi if abs(angle) > math.pi / 2 else angle
     # 存储约定与 _linear_text 一致:texts[].angle 为 PDF(y 向上)空间角度,
     # 即图纸(y 向下)角度取反,否则 PDF 里文字倾斜方向与标注线相反
@@ -563,12 +591,7 @@ def _diameter(ann, seg, view):
     # setFont(font_mm) 的字号数值以 mm 计,而 stringWidth 返回值 = em宽×字号,
     # 数值上就是图纸单位宽,不能再乘 pt→mm 系数(否则测宽只有实际值的
     # 1/2.83,文字贴线位置整体内移)。前端 measureTextWidth 同为该字号实测宽。
-    font_mm = dim_text_font_mm()
-    try:
-        _ensure_font()
-        text_w = stringWidth(text, _CN_FONT, font_mm)
-    except Exception:           # 字体未注册等异常时退回估宽
-        text_w = estimate_text_width(text)
+    text_w = _measure_text_width(text)
     slide = ann.get("textSlide") or 0.0
     along = (text_w if d[0] >= 0 else 0.0) - slide
     text_pos = (leader_end[0] - d[0] * along + perp[0] * DIAMETER_TEXT_GAP,
@@ -614,7 +637,7 @@ def _diameter_leader(ann, seg, view):
     # 水平搁置线(下划线)长度按全文估算,与前端 buildDiameterLeaderGeometry 同式
     radius = (circ.get("meta") or {}).get("radius")
     mm_val = radius * 2 if radius else circ["r"] * 2 / (view["k"] or 1.0)
-    text = ann.get("customText") or f"ø{format_mm(mm_val)}"
+    text = _diameter_text(ann.get("customText"), mm_val)
 
     # 水平文字线:长度按 PDF 实测文字宽度(pdfmetrics.stringWidth)计算。
     # 画布已 scale(mm,mm),setFont(font_mm) 的字号数值以 mm 计,stringWidth
@@ -622,13 +645,7 @@ def _diameter_leader(ann, seg, view):
     # (否则测宽只有实际值的 1/2.83,搁置线比文字短一大截)。
     # 余量与前端 buildDiameterLeaderGeometry 的 measureTextWidth(text)+4 同为
     # 固定 +4 图纸单位,保证两端搁置线等长。
-    font_mm = dim_text_font_mm()
-    try:
-        _ensure_font()
-        text_w = stringWidth(text, _CN_FONT, font_mm)
-    except Exception:           # 字体未注册等异常时退回估宽
-        text_w = estimate_text_width(text)
-    text_w += 4.0
+    text_w = _measure_text_width(text) + 4.0
     # 文字与水平搁置线的间距由 cad_viewer_style.json 的 dim.diameter.text_gap_px 配置
     # (与前端 core.js LEADER_TEXT_GAP 共用同一份 json)
     text_gap = DIAMETER_TEXT_GAP
