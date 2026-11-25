@@ -35,6 +35,7 @@ export function createDimEngine(deps) {
     getEdgeByRef,
     makeEdgeRef,
     resolveDimRef,
+    pickLongestCollinear,
     getSvgMousePoint,
     getSheetPoint,
     getMotorEnvelope,
@@ -250,9 +251,17 @@ export function createDimEngine(deps) {
   /** 边线选择处理 */
   function onDimEdgeSelect(hitEl, event) {
     const viewId = hitEl.dataset.dimView
-    const idx = parseInt(hitEl.dataset.dimIdx, 10)
-    const type = hitEl.dataset.dimType
-    const seg = getEdgeByRef(viewId, idx, type)
+    let idx = parseInt(hitEl.dataset.dimIdx, 10)
+    let type = hitEl.dataset.dimType
+    // 命中的短边若被共线长边覆盖,选整段(与 hover 高亮一致);
+    // 覆盖 idx/type,使后续"同一根边"判定也按整段引用
+    const sheetPt = getSvgMousePoint(event)
+    const picked = pickLongestCollinear
+      ? pickLongestCollinear(viewId, idx, type, sheetPt)
+      : { idx, type }
+    idx = picked.idx
+    type = picked.type
+    const seg = picked.seg || getEdgeByRef(viewId, idx, type)
     if (!seg) return
     const view = placedViews.value.find(v => v.id === viewId)
     if (!view) return

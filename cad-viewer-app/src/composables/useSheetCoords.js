@@ -112,9 +112,58 @@ export function useSheetCoords({ placedViews }) {
     return makeEdgeRef(view, ref.idx, ref.type)
   }
 
+  /**
+   * 命中边的"共线最长"替代:一条长边常被其他零件的短边盖住,DOM 命中拿到的是
+   * 短边。这里在同视图内找与命中边共线、且覆盖鼠标位置的最长 line,返回其
+   * {idx, type, seg};找不到返回原边。用视图局部坐标比较,避开显示缩放。
+   */
+  function pickLongestCollinear(viewId, idx, type, sheetPoint) {
+    const view = placedViews.value.find(v => v.id === viewId)
+    if (!view) return { idx, type }
+    const list = type === 'hiddenEdges' ? view.hiddenEdges : view.edges
+    const hit = list && list[idx]
+    if (!hit) return { idx, type }
+    const hxx = hit.type === 'line' ? [hit.x1, hit.y1, hit.x2, hit.y2] : null
+    if (!hxx) return { idx, type }
+    const [hx1, hy1, hx2, hy2] = hxx
+    const hlen = Math.hypot(hx2 - hx1, hy2 - hy1)
+    if (hlen < 1e-6) return { idx, type }
+    const ux = (hx2 - hx1) / hlen
+    const uy = (hy2 - hy1) / hlen
+    // 鼠标点 → 视图局部坐标(逆掉 translate+scale)
+    const s = getViewDisplayScale(view) || 1
+    const lx = sheetPoint ? (sheetPoint.x - view.x) / s : (hx1 + hx2) / 2
+    const ly = sheetPoint ? (sheetPoint.y - view.y) / s : (hy1 + hy2) / 2
+    const tol = 0.8  // 局部坐标容差(约 0.8mm@scale=1)
+
+    let best = { idx, type, seg: hit }
+    let bestLen = hlen
+    for (let i = 0; i < list.length; i++) {
+      if (i === idx) continue
+      const e = list[i]
+      if (e.type !== 'line') continue
+      const ex = e.x2 - e.x1
+      const ey = e.y2 - e.y1
+      const elen = Math.hypot(ex, ey)
+      if (elen <= bestLen) continue
+      const eux = ex / elen
+      const euy = ey / elen
+      if (Math.abs(eux * ux + euy * uy) < 0.999) continue  // 方向不一致(含反向)
+      // 共线:命中边两端到该边所在直线的距离都在容差内
+      const dist = (px, py) => Math.abs((px - e.x1) * euy - (py - e.y1) * eux)
+      if (dist(hx1, hy1) > tol || dist(hx2, hy2) > tol) continue
+      // 鼠标投影落在该段范围内(含容差),保证选中的是鼠标所指那一段
+      const t = ((lx - e.x1) * ex + (ly - e.y1) * ey) / (elen * elen)
+      if (t < -tol / elen || t > 1 + tol / elen) continue
+      best = { idx: i, type, seg: e }
+      bestLen = elen
+    }
+    return best
+  }
+
   return {
     svgRef, eventToSheetPoint, isPointerOverSheet, findViewAtPoint, viewSheetRect,
     getEdgeByRef, getViewDisplayScale, getSheetPoint, getViewMmScale,
-    edgeRefData, makeEdgeRef, resolveDimRef, screenPxToSheet
+    edgeRefData, makeEdgeRef, resolveDimRef, screenPxToSheet, pickLongestCollinear
   }
 }

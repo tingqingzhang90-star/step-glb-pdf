@@ -66,6 +66,7 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     getEdgeByRef: coords.getEdgeByRef,
     makeEdgeRef: coords.makeEdgeRef,
     resolveDimRef: coords.resolveDimRef,
+    pickLongestCollinear: coords.pickLongestCollinear,
     getSvgMousePoint: coords.eventToSheetPoint,
     getSheetPoint: coords.getSheetPoint,
     getMotorEnvelope,
@@ -358,13 +359,16 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
       const viewId = hit.dataset.dimView
       const idx = parseInt(hit.dataset.dimIdx, 10)
       const type = hit.dataset.dimType
-      const seg = coords.getEdgeByRef(viewId, idx, type)
+      const sheetPt = coords.eventToSheetPoint(event)
+      // 命中的短边若被一条共线长边覆盖,优先高亮长边(可直接选中整段)
+      const picked = coords.pickLongestCollinear(viewId, idx, type, sheetPt)
+      const seg = picked.seg || coords.getEdgeByRef(viewId, idx, type)
       const view = placedViews.value.find(v => v.id === viewId)
       if (seg && view) {
-        const hover = coords.makeEdgeRef(view, idx, type, seg)
+        const hover = coords.makeEdgeRef(view, picked.idx, picked.type, seg)
         // 引用不同才更新(避免重复 set)
         const cur = dimHoveredEdge.value
-        if (!cur || cur.viewId !== viewId || cur.idx !== idx || cur.type !== type) {
+        if (!cur || cur.viewId !== viewId || cur.idx !== picked.idx || cur.type !== picked.type) {
           dimHoveredEdge.value = hover
         }
         updateDimPreviewAt(event)
