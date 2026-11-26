@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """前端实例模板装载与基准边线还原
 
-模板 refs 只记 {viewId, idx, type}(边线数组下标),复用前必须按基准
-型号重新生成同一套调色板视图,把下标还原成带 mm 真值的边线对象。
-调色板生成管线与前端 /api/drawing-view-palette 完全同源,保证下标一致。
+模板 refs 只记 {viewId, idx, type}(边线数组下标),必须按模板自身保存的
+views[].edges 还原边线对象。不能重新投影基准型号:投影管线、算法、离散
+精度任一变化都会增减边线,哪怕只多一条,后续所有下标都会错位,标注就会
+绑到完全无关的几何上。
 """
-import hashlib
 import json
 import os
 
@@ -56,8 +56,28 @@ def template_view_names(template_doc):
     return names
 
 
+def template_base_views(template_doc):
+    """从模板自身取出标注制作时的边线语境
+
+    refs 的下标是相对模板 views[].edges 的,只有这些边线才是标注当时的
+    真实引用。重新投影得到的边线数量/顺序会随管线版本漂移,不能替代。
+    """
+    views = {}
+    for v in template_doc.get("views", []):
+        views[v["id"]] = {
+            "source_view": v.get("source_view"),
+            "edges": v.get("edges") or [],
+            "hidden_edges": v.get("hidden_edges") or [],
+            "bbox": v.get("bbox") or {},
+        }
+    return views
+
+
 def resolve_base_views(template_doc, out_dir, view_names=None, parallel=True):
-    """按 model_id 重新生成调色板,还原每个放置视图的边线语境
+    """重新投影 model_id 生成调色板,仅供调试比对
+
+    不能用于还原模板标注引用 —— 重新投影的边线可能因管线变化而增删,
+    与模板保存的下标不再对应。出图请使用 template_base_views。
 
     Args:
         view_names: 只投影这些视图,None 表示按模板视图集自动推导。
@@ -87,51 +107,6 @@ def resolve_base_views(template_doc, out_dir, view_names=None, parallel=True):
             "bbox": pv.get("bbox", {}),
         }
     return views
-
-
-# 基准缓存键版本:投影管线输出行为变更时 +1,旧缓存全部失效
-_BASE_CACHE_VERSION = "v1"
-
-
-def base_cache_path(template_doc, out_dir):
-    """基准数据的磁盘缓存路径
-
-    键 = 模板全文哈希 + 基准 shape 文件指纹(mtime/size)+ 管线版本,
-    模板编辑、基准模型重建、投影代码变更任一发生即自动失效。
-    """
-    shape_path = find_model_shape(out_dir, template_doc["model_id"])
-    stat = os.stat(shape_path)
-    payload = json.dumps(template_doc, sort_keys=True, ensure_ascii=False)
-    tpl_digest = hashlib.md5(payload.encode("utf-8")).hexdigest()
-    key = "%s:%s:%d:%d" % (_BASE_CACHE_VERSION, tpl_digest,
-                           stat.st_mtime_ns, stat.st_size)
-    name = hashlib.md5(key.encode("utf-8")).hexdigest()
-    return os.path.join(out_dir, "_base_cache", name + ".json")
-
-
-def load_base_cache(path):
-    """读基准缓存;字段缺失(旧版/损坏)按未命中处理"""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if isinstance(data, dict) and all(
-            k in data for k in ("view_names", "views", "refs", "profile")):
-        return data
-    return None
-
-
-def save_base_cache(path, base):
-    """写基准缓存;临时文件 + 原子替换防并发写坏,失败不影响出图主流程"""
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(base, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except OSError:
-        pass
 
 
 def _resolve_ref(ref, base_views):
