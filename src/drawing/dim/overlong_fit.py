@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""超长视图自适应编排:触发判定 → 统一缩小 → 避让 → 断裂。
+"""超长视图自适应编排:冲突检测 → 断裂 → 整组避让。
 
-只在标注模板出图链路的写盘前调用;正常型号直接 early-return,输出零改动。
-断裂只由横向超框触发,与图纸比例无关。
+只在标注模板出图链路的写盘前调用;无冲突时 early-return 零改动。
+view.scale 由模板固定、前端查看时不改;图纸比例下限在投影阶段约束
+bbox.scale,气缸变长带来的越框/重叠/压表格统一靠断裂与整组平移解决。
 """
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from drawing.dim import break_view, sheet_layout
+from drawing.dim import break_view, layout_groups, sheet_layout
 from drawing.dim.dim_bounds import clamp_dim_offset
 
 logger = logging.getLogger(__name__)
@@ -92,17 +93,20 @@ def _clamp_dim_offsets(placements: dict[str, dict], annotations: list[dict],
 def _break_long_views(placements: dict[str, dict], rebound: list[dict],
                       annotations: list[dict], sheet: dict[str, Any],
                       margin: float) -> dict[str, dict[int, int]]:
-    """对所有气缸长视图按需断裂,返回旧→新下标映射。"""
+    """断裂所有长视图,并补偿 x 使内容中心不变,保持组内对齐。"""
     inner = sheet_layout.frame_rect(sheet, margin)
     target_width = (inner[2] - inner[0]) * 0.95
     idx_maps: dict[str, dict[int, int]] = {}
     for vid in break_view.pick_long_views(placements):
-        win = break_view.cut_window(placements[vid], target_width)
+        p = placements[vid]
+        win = break_view.cut_window(p, target_width)
         if not win:
             continue
         cs, ce, shift, ymin, ymax, _w = win
         idx_maps[vid] = break_view.rebuild_view_edges(
-            placements[vid], cs, ce, shift, ymin, ymax)
+            p, cs, ce, shift, ymin, ymax)
+        # 断裂使内容中心左移 shift/2(局部坐标),补回图纸坐标保持对齐
+        p["x"] += shift * float(p.get("scale") or 1.0) / 2
     if idx_maps:
         # 先用旧 idx 同步代理边进 rebound.segs,再改 refs idx;反序会查不到映射
         _resync_rebound_segs(rebound, idx_maps)
@@ -110,14 +114,21 @@ def _break_long_views(placements: dict[str, dict], rebound: list[dict],
     return idx_maps
 
 
+def _all_groups(placements: dict[str, dict], template_doc: dict[str, Any]
+                ) -> list[list[str]]:
+    """对齐组 + 未归组的单视图,保证每个视图都被整组逻辑覆盖。"""
+    groups = layout_groups.detect_align_groups(template_doc)
+    grouped = {vid for g in groups for vid in g}
+    return groups + [[vid] for vid in placements if vid not in grouped]
+
+
 def adapt(placements: dict[str, dict], rebound: list[dict],
           annotations: list[dict], template_doc: dict[str, Any]) -> dict[str, Any]:
-    """对超出图框的视图做自适应,原地修改 placements/rebound/annotations。
+    """检测越框/重叠/压表格冲突,靠断裂 + 整组平移消除,保持模板对齐关系。
 
-    断裂只由横向超框触发:先统一缩小 view.scale(只减不增),缩到下限仍
-    横向超框时才对所有气缸长视图做断裂。正常型号 early-return 零改动。
+    view.scale 固定不变;无冲突时 early-return 零改动。
 
-    Returns: 报告 {changed, reason, clamped, factor, is_break, ratio}。
+    Returns: 报告 {changed, reason, clamped, factor, is_break, ratio, conflicts}。
     """
     sheet = template_doc.get("sheet") or {}
     margin = sheet_layout.INNER_MARGIN_MM
@@ -125,26 +136,23 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
     frame = sheet_layout.frame_rect(sheet, margin + sheet_layout.ANNO_PAD_MM)
     clamped = _clamp_dim_offsets(placements, annotations, rebound, frame)
 
-    if not sheet_layout.is_overlong(placements, annotations, sheet, margin):
+    issues = layout_groups.conflicts(placements, annotations, template_doc, sheet, margin)
+    if not issues:
         return {"changed": bool(clamped), "reason": "offset-clamped" if clamped else "normal",
-                "clamped": clamped, "factor": 1.0,
-                "is_break": False, "ratio": round(drawing_ratio(placements), 4)}
+                "clamped": clamped, "factor": 1.0, "is_break": False,
+                "conflicts": [], "ratio": round(drawing_ratio(placements), 4)}
 
-    factor, frame_exhausted = sheet_layout.compute_fit_factor(
-        placements, annotations, sheet, sheet_layout.MIN_SCALE)
-    sheet_layout.apply_scale(placements, factor)
-
-    # 竖向超框继续靠缩放/避让处理,只有横向仍超框才断裂
-    need_break = frame_exhausted and sheet_layout.any_horizontal_outside(
-        placements, annotations, sheet, margin)
-    idx_maps = _break_long_views(placements, rebound, annotations, sheet, margin) \
-        if need_break else {}
-
-    sheet_layout.relocate(placements, annotations, template_doc, sheet, margin)
+    idx_maps = _break_long_views(placements, rebound, annotations, sheet, margin)
+    layout_groups.relocate_groups(placements, annotations, template_doc, sheet,
+                                  _all_groups(placements, template_doc), margin)
+    remaining = layout_groups.conflicts(placements, annotations, template_doc, sheet, margin)
+    if remaining:
+        logger.warning("overlong_fit model=%s unresolved=%s",
+                       template_doc.get("model_id", ""), remaining)
 
     ratio_after = drawing_ratio(placements)
-    logger.info("overlong_fit model=%s factor=%.3f break=%s ratio=%.4f",
-                template_doc.get("model_id", ""), factor, bool(idx_maps), ratio_after)
-    return {"changed": True, "reason": "overlong", "clamped": clamped,
-            "factor": round(factor, 4), "is_break": bool(idx_maps),
-            "ratio": round(ratio_after, 4)}
+    logger.info("overlong_fit model=%s break=%s ratio=%.4f",
+                template_doc.get("model_id", ""), bool(idx_maps), ratio_after)
+    return {"changed": True, "reason": "layout-conflicts", "clamped": clamped,
+            "factor": 1.0, "is_break": bool(idx_maps),
+            "conflicts": remaining, "ratio": round(ratio_after, 4)}
