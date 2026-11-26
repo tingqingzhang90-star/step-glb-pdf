@@ -960,7 +960,9 @@ export function createDimensionCore(deps, ctx) {
     // 文字支持自定义全文(如 "12x ø13.5 贯穿"):前缀计数 + 直径值 + 后缀说明,
     // 下划线(水平搁置线)长度必须按全文估算,否则线比文字短
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
+    // 字宽必须按渲染字号测:圆与 textLeft 的图纸间距随 view.scale 缩小,
+    // 若字宽仍按 fs=1 测,折点判据会翻转、引线角度突变(缩小时歪斜)
+    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal, renderFs)
     const text = metrics.text
     const textW = metrics.totalW   // 数值+伴随文字+小余量,搁置线覆盖整段文字
 
@@ -1043,7 +1045,7 @@ export function createDimensionCore(deps, ctx) {
     const cx = view.x + circ.cx * getViewDisplayScale(view)
     const cy = view.y + circ.cy * getViewDisplayScale(view)
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
+    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal, renderFs)
     // 折点与 buildDiameterLeaderGeometry 同一判据(圆在文字左/右决定取哪一端)
     const bendX = leaderBendX(cx, textLeft, metrics)
     const bendY = textLeft.y + LEADER_TEXT_GAP * renderFs
@@ -1077,7 +1079,7 @@ export function createDimensionCore(deps, ctx) {
     const cy = view.y + circ.cy * getViewDisplayScale(view)
     const r = circ.r * getViewDisplayScale(view)
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
+    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal, renderFs)
     const bendX = leaderBendX(cx, textLeft, metrics)
     const w = bendX - textLeft.x   // textLeft 到折点的有符号距离
     const dx = bendX - cx
