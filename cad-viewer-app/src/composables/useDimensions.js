@@ -263,8 +263,12 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     // 必须在 DOM 命中之前——孔都长在分度圆周上,DOM 命中带会先抓到孔,
     // 否则"预览按分度圆、点击却落在孔"行为分裂。
     // 命中分度圆=对分度圆做直径标注(PCD)/在孔组中心打十字,引用整组孔,
-    // 换型号后位置自动跟随
-    if (activeTool.value === 'diameter' || activeTool.value === 'center-mark') {
+    // 换型号后位置自动跟随。孔组选孔模式(single 才是打十字)与正在选孔时都不抢:
+    // 图上有已落位孔组时,孔心落在分度圆周上,若让分度圆参与竞争会抢走每一次
+    // 点孔,选中数永远加不上;选孔阶段只认孔,不认分度圆。
+    const selectingHoles = activeTool.value === 'center-mark' && centerSubMode.value === 'group'
+    if ((activeTool.value === 'diameter' || activeTool.value === 'center-mark')
+        && !dimPending.value && !selectingHoles) {
       const pt = coords.eventToSheetPoint(event)
       const bolt = pickBoltCircleNear(pt)
       if (bolt) {
@@ -305,24 +309,20 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     }
     // 中心夹角:三点选齐后点空白按当前半径落位(未选齐则继续走清空分支)
     if (activeTool.value === 'angle' && commitAnglePoints()) return
-    // 中心标记(单孔/孔组共用):DOM 命中带未覆盖时按几何兜底就近找孔
-    // (分度圆已在函数开头择近处理,这里只管孔)
+    // 中心标记:孔组模式只认 DOM 命中的边(高亮所见即所得),点空白=落位,
+    // 不做几何兜底——否则点空白处会被 pickCircleNear 误选到某个孔。
     if (activeTool.value === 'center-mark') {
+      if (centerSubMode.value === 'group') {
+        if (commitCenterMarkGroup()) return
+        return
+      }
+      // 单孔模式:DOM 命中带未覆盖时按几何兜底就近找孔
       const pt = coords.eventToSheetPoint(event)
       const hole = pickCircleNear(pt)
       if (hole) {
-        if (centerSubMode.value === 'group') {
-          onCenterMarkGroupPick(hole)
-          return
-        }
         recordHistory()
         const id = dimCore.placeCenterMarkDim(hole)
         if (id) selectDim(id)
-        return
-      }
-      // 孔与分度圆都没命中:孔组模式保留已选的孔(要清按 Esc),选够了就地落位
-      if (centerSubMode.value === 'group') {
-        if (commitCenterMarkGroup()) return
         return
       }
     }

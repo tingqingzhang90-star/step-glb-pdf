@@ -155,9 +155,9 @@ export function createDimEngine(deps) {
   // ===== 孔组中心标记:逐个点孔(再点一次取消),回车/点空白落位 =====
 
   /**
-   * 就近找孔:找圆周经过鼠标附近的最小圆。
-   * 图纸边线极密(单视图 700+ 条命中带互相重叠),而孔的边线往往是 polyline,
-   * 靠 elementFromPoint 命中基本选不准孔;这里直接按几何判断,点在圆周附近即可。
+   * 就近找孔:找圆周经过鼠标附近的最小圆(点到圆周距离 |dist-r| ≤ tolerance)。
+   * 用于单孔模式的几何兜底,以及与分度圆择近比较(两者 d 同口径)。
+   * 孔组选孔不用它——那里走 DOM 命中的边,保证所见即所得。
    */
   function pickCircleNear(mousePos) {
     if (!mousePos) return null
@@ -222,7 +222,9 @@ export function createDimEngine(deps) {
     }
     const keyOf = c => `${c.viewId}#${c.idx}#${c.type}#${c.dimId || ''}`
     const key = keyOf(ref)
-    const at = pending.circles.findIndex(keyOf)
+    // findIndex 回调必须返回布尔:直接传 keyOf 返回字符串,非空即 truthy,
+    // 会把第一个已选孔误判为同一个而 toggle 掉(选中数 1 又变 0)。
+    const at = pending.circles.findIndex(c => keyOf(c) === key)
     if (at >= 0) pending.circles.splice(at, 1)
     else pending.circles.push(ref)
     // 孔数不足时 build 返回 null,预览自然清空
@@ -287,9 +289,10 @@ export function createDimEngine(deps) {
 
     if (activeTool.value === 'center-mark') {
       if (centerSubMode.value === 'group') {
-        // 命中对象认不出圆时,按鼠标位置就近找孔(密集边线里命不中孔)
-        const circleRef = toCircle(seg) ? edgeRef : pickCircleNear(getSvgMousePoint(event))
-        if (circleRef) onCenterMarkGroupPick(circleRef)
+        // 用 DOM 命中的边(即 hover 高亮的那条),保证"高亮哪个就选哪个"。
+        // edgeRef 的 idx 就是命中带 data-dim-idx,不同孔不同 polyline → 不同 idx,
+        // 之前的清零是真 bug:keyOf 返回字符串被 findIndex 当 truthy 匹配第一项。
+        if (toCircle(seg)) onCenterMarkGroupPick(edgeRef)
         return
       }
       if (toCircle(seg)) {
@@ -450,8 +453,11 @@ export function createDimEngine(deps) {
     // 分度圆 DOM 命中带在工具下让路给孔、虚线仅 1px 极难点中;鼠标贴着分度圆时
     // 按"分度圆"出预览——直径:贯穿线/引线跟随鼠标,中心标记:孔组中心的十字,
     // 与 mousedown 的放置行为完全一致(同一择近判定)。
-    // 孔组选孔中(dimPending)不干扰:保留已选孔的分度圆+径向十字预览
-    if ((activeTool.value === 'diameter' || activeTool.value === 'center-mark') && !dimPending.value) {
+    // 孔组选孔模式/选孔中(dimPending)不干扰:保留已选孔的分度圆+径向十字预览,
+    // 且选中数只由点孔驱动,不被已落位分度圆的预览抢占(与 mousedown 同判定)。
+    const selectingHoles = activeTool.value === 'center-mark' && centerSubMode.value === 'group'
+    if ((activeTool.value === 'diameter' || activeTool.value === 'center-mark')
+        && !dimPending.value && !selectingHoles) {
       const bolt = pickBoltCircleNear(mousePos)
       if (bolt) {
         const hole = pickCircleNear(mousePos)
