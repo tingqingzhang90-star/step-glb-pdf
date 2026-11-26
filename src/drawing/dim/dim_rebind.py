@@ -33,24 +33,50 @@ def drawing_ratio(view: dict) -> float:
     return k * s
 
 
+# 图纸坐标存储的绝对长度:比例变化时零件锚点随 drawing_ratio 缩放,
+# 这些长度必须同步缩放,否则直径引线/角度弧/延长线会相对零件越变越长。
+_SHEET_LENGTH_KEYS = ("offset", "leaderLength", "radius", "textSlide",
+                      "extensionStartPx", "extensionEndPx")
+
+
+def _bbox_scale(view: dict) -> float:
+    bbox = view.get("bbox") or {}
+    return float(bbox.get("scale") or view.get("k") or 0.0)
+
+
 def scale_annotation_offset(ann: dict, base_view: dict,
                             target_view: dict) -> bool:
-    """按图纸比例变化缩放标注 offset,保持尺寸线相对零件的物理位置不变。
+    """按图纸比例变化缩放标注长度,保持标注相对零件的位置与大小不变。
 
-    offset 是图纸 mm 长度,不随缩放;而零件锚点随 bbox.scale×view.scale
-    缩放。比例变化时若不换算 offset,尺寸线相对零件就会漂移。按
-    r_target/r_base 缩放即可抵消,与前端 textLeftLocal 的局部坐标语义等价。
+    图纸坐标长度(offset/leaderLength/radius/...)按 drawing_ratio 缩放;
+    textLeftLocal 存视图局部坐标,只随 bbox.scale 缩放(view.scale 是局部
+    坐标→图纸的换算,不能在局部坐标里再乘一次)。
     """
     r0 = drawing_ratio(base_view)
     r1 = drawing_ratio(target_view)
     if r0 <= 1e-9 or r1 <= 1e-9 or abs(r1 - r0) < 1e-9:
         return False
     ratio = r1 / r0
-    changed = False
-    if ann.get("offset") is not None:
-        ann["offset"] = float(ann["offset"]) * ratio
-        changed = True
-    # fontScale 让标注文字、箭头等所有视觉元素按同一比例缩放,与 offset
+    for key in _SHEET_LENGTH_KEYS:
+        value = ann.get(key)
+        if isinstance(value, (int, float)):
+            ann[key] = float(value) * ratio
+    text_left = ann.get("textLeft")
+    if isinstance(text_left, dict):
+        if ann.get("textLeftLocal"):
+            # 局部坐标只随 bbox.scale 缩放(view.scale 是局部→图纸的换算,
+            # 不在局部坐标里再乘一次)
+            k0 = _bbox_scale(base_view)
+            k1 = _bbox_scale(target_view)
+            text_ratio = k1 / k0 if k0 > 1e-9 and k1 > 1e-9 else 1.0
+        else:
+            # 旧数据:存图纸绝对坐标,按 drawing_ratio 缩放
+            text_ratio = ratio
+        for axis in ("x", "y"):
+            value = text_left.get(axis)
+            if isinstance(value, (int, float)):
+                text_left[axis] = float(value) * text_ratio
+    # fontScale 让标注文字、箭头等所有视觉元素按同一比例缩放,与长度
     # 一起保持标注相对零件的物理位置和大小不变。所有类型都参与(含直径、
     # 角度、中心标记),只乘不除,多次重绑可累加。
     ann["fontScale"] = float(ann.get("fontScale") or 1.0) * ratio

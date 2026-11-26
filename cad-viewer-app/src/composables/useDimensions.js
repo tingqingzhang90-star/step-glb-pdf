@@ -178,13 +178,17 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     return hits
   })
 
-  /** 视图比例变化时按比例缩放线性标注 offset,保持尺寸线相对零件位置不变。
-   *  offset 是图纸 mm 绝对长度,零件锚点随 view.scale 缩放,必须同步换算。 */
+  /** 视图比例变化时按图纸比例缩放标注长度,保持标注相对零件位置与大小不变。
+   *  这些字段都是图纸坐标绝对长度,零件锚点随 bbox.scale×view.scale 缩放,
+   *  不同步换算就会出现"零件缩小了、引线/弧半径还那么长"。
+   *  textLeft 存视图局部坐标,随 view.scale 自动缩放,不能再乘 ratio。 */
+  const SHEET_LENGTH_KEYS = ['offset', 'leaderLength', 'radius', 'textSlide',
+    'extensionStartPx', 'extensionEndPx']
   function scaleDimensionsForRatio(ratio) {
     if (!ratio || Math.abs(ratio - 1) < 1e-9) return
     for (const dim of dimensions.value) {
-      if (typeof dim.offset === 'number') {
-        dim.offset *= ratio
+      for (const key of SHEET_LENGTH_KEYS) {
+        if (typeof dim[key] === 'number') dim[key] *= ratio
       }
       // 所有类型标注的字号/箭头都按同一比例缩放(含直径/角度/中心标记)
       dim.fontScale = (dim.fontScale || 1) * ratio
