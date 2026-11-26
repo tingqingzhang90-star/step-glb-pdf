@@ -183,11 +183,11 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
   function scaleDimensionsForRatio(ratio) {
     if (!ratio || Math.abs(ratio - 1) < 1e-9) return
     for (const dim of dimensions.value) {
-      if (dim.type === 'linear' && typeof dim.offset === 'number') {
+      if (typeof dim.offset === 'number') {
         dim.offset *= ratio
-        // 字号随同一比例缩放,保持文字相对零件的大小不变
-        dim.fontScale = (dim.fontScale || 1) * ratio
       }
+      // 所有类型标注的字号/箭头都按同一比例缩放(含直径/角度/中心标记)
+      dim.fontScale = (dim.fontScale || 1) * ratio
     }
   }
 

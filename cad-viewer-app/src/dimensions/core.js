@@ -56,6 +56,10 @@ export function createDimensionCore(deps, ctx) {
   const formatMm = (value) => Number(value || 0).toFixed(1).replace(/\.0$/, '')
   const formatDeg = (value) => `${Number(value || 0).toFixed(1).replace(/\.0$/, '')}°`
 
+  // 当前渲染标注的 fontScale(renderDimension 入口设置),供纯视觉长度函数读取。
+  // 同步渲染期间有效,下一次渲染会覆盖。
+  let renderFs = 1
+
   // 从 CAD 原始 mm 坐标(后端 meta.mm_coords)直接计算线段真实长度,
   // 不经过归一化像素缩放,避免缩放/round 引入毫米级误差
   function lineSegMmLength(seg) {
@@ -181,20 +185,20 @@ export function createDimensionCore(deps, ctx) {
       refs: [edgeRefData(edgeRef)],
       offset,
       ext1: p1,
-      ext1End: extendExtEnd(p1, extEnd1),
+      ext1End: extendExtEnd(p1, extEnd1, renderFs),
       ext2: p2,
-      ext2End: extendExtEnd(p2, extEnd2),
+      ext2End: extendExtEnd(p2, extEnd2, renderFs),
       dimStart: extEnd1,
       dimEnd: extEnd2,
       ...(() => {
         const r = buildLinearArrows(extEnd1, extEnd2, dir.unit, formatMm(mmVal), arrowMode)
         const mid = { x: (extEnd1.x + extEnd2.x) / 2, y: (extEnd1.y + extEnd2.y) / 2 }
-        const ext = extendLinearLine(extEnd1, extEnd2, r.outward, dir.unit, extStartPx, extEndPx)
+        const ext = extendLinearLine(extEnd1, extEnd2, r.outward, dir.unit, extStartPx, extEndPx, renderFs)
         return {
           ...r,
           dimLineStart: ext.lineStart,
           dimLineEnd: ext.lineEnd,
-          textPos: linearTextPos(dir.unit, mid),
+          textPos: linearTextPos(dir.unit, mid, DIM_TEXT_GAP * renderFs),
           textAngle: linearTextAngle(dir.unit)
         }
       })(),
@@ -271,8 +275,8 @@ export function createDimensionCore(deps, ctx) {
     const end = { x: start.x + normal.x * distance, y: start.y + normal.y * distance }
     const dimBase = offsetPoint(start, basis.unit, offset)
     const dimEnd = offsetPoint(dimBase, normal, distance)
-    const extTip1 = extendExtEnd(start, dimBase)
-    const extTip2 = extendExtEnd(end, dimEnd)
+    const extTip1 = extendExtEnd(start, dimBase, renderFs)
+    const extTip2 = extendExtEnd(end, dimEnd, renderFs)
     // 优先用两条线的 CAD 原始 mm 坐标直接算平行间距真值(无像素缩放误差)
     const mmVal = parallelSegMmDistance(line1, line2) ?? distance / (view1.scale * getViewMmScale(view1))
     return {
@@ -289,12 +293,12 @@ export function createDimensionCore(deps, ctx) {
       ...(() => {
         const r = buildLinearArrows(dimBase, dimEnd, normal, formatMm(mmVal), arrowMode)
         const mid = { x: (dimBase.x + dimEnd.x) / 2, y: (dimBase.y + dimEnd.y) / 2 }
-        const ext = extendLinearLine(dimBase, dimEnd, r.outward, normal, extStartPx, extEndPx)
+        const ext = extendLinearLine(dimBase, dimEnd, r.outward, normal, extStartPx, extEndPx, renderFs)
         return {
           ...r,
           dimLineStart: ext.lineStart,
           dimLineEnd: ext.lineEnd,
-          textPos: linearTextPos(normal, mid),
+          textPos: linearTextPos(normal, mid, DIM_TEXT_GAP * renderFs),
           textAngle: linearTextAngle(normal)
         }
       })(),
@@ -344,20 +348,20 @@ export function createDimensionCore(deps, ctx) {
       refs: [edgeRefData(edgeRef1), edgeRefData(edgeRef2)],
       offset,
       ext1: c1,
-      ext1End: extendExtEnd(c1, extEnd1),
+      ext1End: extendExtEnd(c1, extEnd1, renderFs),
       ext2: c2,
-      ext2End: extendExtEnd(c2, extEnd2),
+      ext2End: extendExtEnd(c2, extEnd2, renderFs),
       dimStart: extEnd1,
       dimEnd: extEnd2,
       ...(() => {
         const r = buildLinearArrows(extEnd1, extEnd2, basis.unit, formatMm(mmVal), arrowMode)
         const mid = { x: (extEnd1.x + extEnd2.x) / 2, y: (extEnd1.y + extEnd2.y) / 2 }
-        const ext = extendLinearLine(extEnd1, extEnd2, r.outward, basis.unit, extStartPx, extEndPx)
+        const ext = extendLinearLine(extEnd1, extEnd2, r.outward, basis.unit, extStartPx, extEndPx, renderFs)
         return {
           ...r,
           dimLineStart: ext.lineStart,
           dimLineEnd: ext.lineEnd,
-          textPos: linearTextPos(basis.unit, mid),
+          textPos: linearTextPos(basis.unit, mid, DIM_TEXT_GAP * renderFs),
           textAngle: linearTextAngle(basis.unit)
         }
       })(),
@@ -422,20 +426,20 @@ export function createDimensionCore(deps, ctx) {
       refs: [edgeRefData(circleRef), edgeRefData(edgeRef)],
       offset,
       ext1: c,
-      ext1End: extendExtEnd(c, footC),
+      ext1End: extendExtEnd(c, footC, renderFs),
       ext2: f,
-      ext2End: extendExtEnd(f, footF),
+      ext2End: extendExtEnd(f, footF, renderFs),
       dimStart: footC,
       dimEnd: footF,
       ...(() => {
         const r = buildLinearArrows(footC, footF, basis.perp, formatMm(mmVal), arrowMode)
         const mid = { x: (footC.x + footF.x) / 2, y: (footC.y + footF.y) / 2 }
-        const ext = extendLinearLine(footC, footF, r.outward, basis.perp, extStartPx, extEndPx)
+        const ext = extendLinearLine(footC, footF, r.outward, basis.perp, extStartPx, extEndPx, renderFs)
         return {
           ...r,
           dimLineStart: ext.lineStart,
           dimLineEnd: ext.lineEnd,
-          textPos: linearTextPos(basis.perp, mid),
+          textPos: linearTextPos(basis.perp, mid, DIM_TEXT_GAP * renderFs),
           textAngle: linearTextAngle(basis.perp)
         }
       })(),
@@ -784,7 +788,7 @@ export function createDimensionCore(deps, ctx) {
     return DIAMETER_TEXT_SYMBOLS.some(symbol => custom.includes(symbol)) ? custom : `ø${custom}`
   }
 
-  function buildDiameterGeometry(edgeRef, angle = -Math.PI / 4, leaderLength = 30, textSlide = 0, customText = '') {
+  function buildDiameterGeometry(edgeRef, angle = -Math.PI / 4, leaderLength = 30, textSlide = 0, customText = '', fontScale = 1) {
     if (!edgeRef) return null
     const { seg, view } = edgeRef
     const circ = toCircle(seg)
@@ -809,13 +813,14 @@ export function createDimensionCore(deps, ctx) {
     const perp = perpUp1.y <= perpUp2.y ? perpUp1 : perpUp2
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
     const text = diameterDisplayText(customText, mmVal)
-    const textW = measureTextWidth(text)
+    const textW = measureTextWidth(text, fontScale)
     // textSlide:用户沿直径线拖动文字的附加位移(正 = 朝线尾/外侧方向),默认 0 = 贴线尾。
     // 与后端 _diameter 使用同一公式,否则编辑器里拖过的文字与导出 PDF 位置对不上
     const along = (dir.x >= 0 ? textW : 0) - textSlide
+    const dGap = DIAMETER_TEXT_GAP * fontScale
     const textPos = {
-      x: leaderEnd.x - dir.x * along + perp.x * DIAMETER_TEXT_GAP,
-      y: leaderEnd.y - dir.y * along + perp.y * DIAMETER_TEXT_GAP
+      x: leaderEnd.x - dir.x * along + perp.x * dGap,
+      y: leaderEnd.y - dir.y * along + perp.y * dGap
     }
     // 让文字始终处于可读角度(不倒立)
     const textAngle = Math.abs(angle) > Math.PI / 2 ? angle + Math.PI : angle
@@ -919,13 +924,13 @@ export function createDimensionCore(deps, ctx) {
 
   /** 引线搁置线的文字尺寸:数值 + 前后伴随文字总宽。
    *  伴随文字追加后搁置线要像正常文字一样被撑开,否则 "12-ø13.5" 的 "12-" 落在横线外。 */
-  function leaderTextMetrics(customText, label, labelAfter, mmVal = 0) {
+  function leaderTextMetrics(customText, label, labelAfter, mmVal = 0, fontScale = 1) {
     const text = diameterDisplayText(customText, mmVal)
-    const labelW = label ? measureTextWidth(label) : 0
-    const afterW = labelAfter ? measureTextWidth(labelAfter) : 0
-    const valueW = measureTextWidth(text)
+    const labelW = label ? measureTextWidth(label, fontScale) : 0
+    const afterW = labelAfter ? measureTextWidth(labelAfter, fontScale) : 0
+    const valueW = measureTextWidth(text, fontScale)
     return { text, labelW, afterW, valueW,
-      totalW: labelW + valueW + afterW + 4, leftPad: labelW }
+      totalW: labelW + valueW + afterW + 4 * fontScale, leftPad: labelW }
   }
 
   /** 折点取文字线的哪一端:圆在文字左边则取左端(搁置线向右铺开),
@@ -969,8 +974,9 @@ export function createDimensionCore(deps, ctx) {
 
     // 水平线: 文字下方,覆盖 "伴随文字+数值+伴随文字" 整段。
     // label 以 end 锚点贴在数值左端,故线左端左移 label 宽;右端到总宽终点。
-    const textLineStart = { x: textX - metrics.leftPad, y: textY + LEADER_TEXT_GAP }
-    const textLineEnd = { x: textX + textW - metrics.leftPad, y: textY + LEADER_TEXT_GAP }
+    const leaderGap = LEADER_TEXT_GAP * renderFs
+    const textLineStart = { x: textX - metrics.leftPad, y: textY + leaderGap }
+    const textLineEnd = { x: textX + textW - metrics.leftPad, y: textY + leaderGap }
 
     // 肩部终点(折点): 圆在文字左侧取文字线左端(搁置线向右展开),反之取右端
     const bendPt = {
@@ -1040,7 +1046,7 @@ export function createDimensionCore(deps, ctx) {
     const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
     // 折点与 buildDiameterLeaderGeometry 同一判据(圆在文字左/右决定取哪一端)
     const bendX = leaderBendX(cx, textLeft, metrics)
-    const bendY = textLeft.y + LEADER_TEXT_GAP
+    const bendY = textLeft.y + LEADER_TEXT_GAP * renderFs
     return Math.atan2(cy - bendY, cx - bendX)
   }
 
@@ -1075,14 +1081,14 @@ export function createDimensionCore(deps, ctx) {
     const bendX = leaderBendX(cx, textLeft, metrics)
     const w = bendX - textLeft.x   // textLeft 到折点的有符号距离
     const dx = bendX - cx
-    const dy = textLeft.y + LEADER_TEXT_GAP - cy
+    const dy = textLeft.y + LEADER_TEXT_GAP * renderFs - cy
     const dist = Math.hypot(dx, dy)
     const maxDist = r + (maxLenSheet ?? LEADER_MAX_LENGTH)
     if (dist <= maxDist || dist < 1e-6) return textLeft
     const k = maxDist / dist
     return {
       x: cx + dx * k - w,
-      y: cy + dy * k - LEADER_TEXT_GAP
+      y: cy + dy * k - LEADER_TEXT_GAP * renderFs
     }
   }
 
@@ -1216,7 +1222,7 @@ export function createDimensionCore(deps, ctx) {
    *  偏移远小于字高,倾斜角度标注的数值必然压在弧线上。 */
   function angleTextOutsideOffset() {
     const fontPx = config.dim.text.font_px * (config._px_to_mm_at_96dpi || 1)
-    return fontPx / 2 + ANGLE_TEXT_GAP + 1
+    return (fontPx / 2 + ANGLE_TEXT_GAP + 1) * renderFs
   }
 
   /** 点引用 → 图纸坐标:圆取圆心,直线按 pointKind 取端点(缺省起点) */
@@ -1271,8 +1277,10 @@ export function createDimensionCore(deps, ctx) {
     const sweep = endAngle - startAngle
     const r = Math.max(radius, 12)
     // 尺寸界线越过弧的长度随弧半径按比例收缩: 固定 30px 在小半径下会比弧本身
-    // 还长(延伸线甩出老远); 既有标注存的大 overshoot 在此同样被钳制
-    const overshoot = Math.max(4, Math.min(opts.overshoot ?? ANGLE_EXT_OVERSHOOT, r * 0.15))
+    // 还长(延伸线甩出老远); 既有标注存的大 overshoot 在此同样被钳制。
+    // baseOvershoot 存数据锚点(不含 fs),画线用值随 fs 缩放,与后端 _angle_points 对齐。
+    const baseOvershoot = Math.max(4, Math.min(opts.overshoot ?? ANGLE_EXT_OVERSHOOT, r * 0.15))
+    const overshoot = baseOvershoot * renderFs
     // 箭头放在弧两端(与尺寸界线交点), 弧两端各接一段直线延长线:
     // 延长线沿切线(即箭头轴线)走直线, 从箭头尾部底中心穿出;
     // 长度由 dim.angle.arc_ext_px 配置(默认 20px)
@@ -1291,12 +1299,12 @@ export function createDimensionCore(deps, ctx) {
       refs: [anglePointRefData(vertexRef), anglePointRefData(ref1), anglePointRefData(ref2)],
       inter: vertex,
       radius: r,
-      extOvershoot: overshoot,
+      extOvershoot: baseOvershoot,
       startAngle,
       endAngle,
       arcPath: buildAngleArcPath(vertex.x, vertex.y, r, startAngle, endAngle,
-        { x: -tan1.x * ANGLE_ARC_EXT_PX, y: -tan1.y * ANGLE_ARC_EXT_PX },
-        { x: tan2.x * ANGLE_ARC_EXT_PX, y: tan2.y * ANGLE_ARC_EXT_PX }),
+        { x: -tan1.x * ANGLE_ARC_EXT_PX * renderFs, y: -tan1.y * ANGLE_ARC_EXT_PX * renderFs },
+        { x: tan2.x * ANGLE_ARC_EXT_PX * renderFs, y: tan2.y * ANGLE_ARC_EXT_PX * renderFs }),
       extLines: [
         angleExtLine(vertex, u1, l1, r, overshoot),
         angleExtLine(vertex, u2, l2, r, overshoot)
@@ -1339,6 +1347,7 @@ export function createDimensionCore(deps, ctx) {
 
   function renderDimension(dim) {
     if (!dim) return null
+    renderFs = dim.fontScale || 1
 
     const extS = dim.extensionStartPx ?? undefined
     const extE = dim.extensionEndPx ?? undefined
@@ -1386,7 +1395,7 @@ export function createDimensionCore(deps, ctx) {
             dim.customText || '', undefined, dim.label, dim.labelAfter)
         } else {
           geometry = buildDiameterGeometry(ref, dim.leaderAngle, dim.leaderLength,
-            dim.textSlide || 0, dim.customText || '')
+            dim.textSlide || 0, dim.customText || '', dim.fontScale || 1)
         }
       }
     } else if (dim.type === 'angle') {
@@ -1412,7 +1421,7 @@ export function createDimensionCore(deps, ctx) {
       if (len > 1e-6) {
         const unit = { x: dx / len, y: dy / len }
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-        geometry.textPos = linearTextPos(unit, mid, DIM_TEXT_GAP, dim.textSlide)
+        geometry.textPos = linearTextPos(unit, mid, DIM_TEXT_GAP * renderFs, dim.textSlide)
         geometry.textAngle = linearTextAngle(unit)
       }
     }
@@ -1450,7 +1459,29 @@ export function createDimensionCore(deps, ctx) {
       }
     }
 
+    if (geometry) {
+      const fs = dim.fontScale || 1
+      if (Math.abs(fs - 1) > 1e-9) {
+        // 箭头以箭尖(首点)为锚点等比缩放,箭尖仍贴被测边
+        for (const key of ['arrow', 'arrow1', 'arrow2']) {
+          if (geometry[key]) geometry[key] = scaleArrowPoints(geometry[key], fs)
+        }
+        for (const cm of geometry.centerMarks || []) {
+          cm.r = (cm.r || 0) * fs
+        }
+      }
+    }
     return geometry ? { ...geometry, id: dim.id, color: dim.color || '#303133', arrowMode: dim.arrowMode || 'auto', offset: dim.offset, fontScale: dim.fontScale || 1 } : null
+  }
+
+  /** 箭头 points 字符串以首点为锚点等比缩放 */
+  function scaleArrowPoints(points, scale) {
+    if (typeof points !== 'string') return points
+    const pts = points.trim().split(/\s+/).map(p => p.split(',').map(Number))
+    if (pts.length < 2 || pts.some(p => p.length !== 2 || p.some(Number.isNaN))) return points
+    const [tx, ty] = pts[0]
+    return pts.map(([x, y], i) => i === 0 ? points.split(/\s+/)[0]
+      : `${tx + (x - tx) * scale},${ty + (y - ty) * scale}`).join(' ')
   }
 
   // ===== 拖拽 =====

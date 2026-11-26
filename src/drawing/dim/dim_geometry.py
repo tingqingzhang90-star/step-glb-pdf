@@ -283,12 +283,13 @@ def build_linear_arrows(start, end, unit, text, mode="auto"):
     }
 
 
-def extend_linear_line(start, end, outward, unit, ext_start_px=None, ext_end_px=None):
+def extend_linear_line(start, end, outward, unit, ext_start_px=None, ext_end_px=None, fs=1.0):
     """尺寸线两端实际起止:outward 时等于箭头尖端;inward 时穿过箭头向外延伸。
     ext_start_px / ext_end_px 可选,分别覆盖全局 ARROW_EXTENSION(单侧独立延长)。
+    默认延长量随 fs 缩放;用户显式存的 extensionPx 是数据锚点,保持原值。
     对应 JS extendLinearLine。"""
-    ext_s = ARROW_EXTENSION if ext_start_px is None else ext_start_px
-    ext_e = ARROW_EXTENSION if ext_end_px is None else ext_end_px
+    ext_s = ARROW_EXTENSION * fs if ext_start_px is None else ext_start_px
+    ext_e = ARROW_EXTENSION * fs if ext_end_px is None else ext_end_px
     if outward:
         return start, end
     return (

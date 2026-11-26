@@ -41,16 +41,18 @@ def scale_annotation_offset(ann: dict, base_view: dict,
     缩放。比例变化时若不换算 offset,尺寸线相对零件就会漂移。按
     r_target/r_base 缩放即可抵消,与前端 textLeftLocal 的局部坐标语义等价。
     """
-    if ann.get("type") != "linear" or ann.get("offset") is None:
-        return False
     r0 = drawing_ratio(base_view)
     r1 = drawing_ratio(target_view)
     if r0 <= 1e-9 or r1 <= 1e-9 or abs(r1 - r0) < 1e-9:
         return False
     ratio = r1 / r0
-    ann["offset"] = float(ann["offset"]) * ratio
-    # fontScale 让标注文字也按同一比例缩放,与 offset 一起保持标注相对
-    # 零件的物理位置和大小不变。只乘不除,多次重绑可累加。
+    changed = False
+    if ann.get("offset") is not None:
+        ann["offset"] = float(ann["offset"]) * ratio
+        changed = True
+    # fontScale 让标注文字、箭头等所有视觉元素按同一比例缩放,与 offset
+    # 一起保持标注相对零件的物理位置和大小不变。所有类型都参与(含直径、
+    # 角度、中心标记),只乘不除,多次重绑可累加。
     ann["fontScale"] = float(ann.get("fontScale") or 1.0) * ratio
     return True
 

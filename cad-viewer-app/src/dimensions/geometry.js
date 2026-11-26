@@ -301,13 +301,14 @@ export function polylinePoints(points) {
 /** 尺寸界线越过尺寸线的长度(图纸 mm,取自共用样式配置) */
 export const EXT_OVERSHOOT = styleConfig.dim.ext.overshoot_mm ?? 2.5
 
-/** 延伸线终点越过尺寸线一小段 */
-export function extendExtEnd(p, e) {
+/** 延伸线终点越过尺寸线一小段(出头量随 fs 缩放) */
+export function extendExtEnd(p, e, fs = 1) {
   const dx = e.x - p.x
   const dy = e.y - p.y
   const len = Math.hypot(dx, dy)
   if (len < 1e-6) return { ...e }
-  return { x: e.x + (dx / len) * EXT_OVERSHOOT, y: e.y + (dy / len) * EXT_OVERSHOOT }
+  const over = EXT_OVERSHOOT * fs
+  return { x: e.x + (dx / len) * over, y: e.y + (dy / len) * over }
 }
 
 /** linear 文字旋转角(SVG 屏幕坐标):跟随尺寸线方向且不倒置,竖直统一字头朝左 */

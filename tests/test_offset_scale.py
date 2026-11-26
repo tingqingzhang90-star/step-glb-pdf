@@ -40,12 +40,13 @@ def test_negative_offset_keeps_sign():
     assert abs(ann["fontScale"] - 0.8) < 1e-9
 
 
-def test_diameter_and_no_offset_untouched():
+def test_all_types_get_font_scale():
     d = {"type": "diameter", "offset": 30.0}
-    assert scale_annotation_offset(d, _view(0.15, 0.7), _view(0.12, 0.7)) is False
-    assert d["offset"] == 30.0
-    n = {"type": "linear", "offset": None}
-    assert scale_annotation_offset(n, _view(0.15, 0.7), _view(0.12, 0.7)) is False
+    assert scale_annotation_offset(d, _view(0.15, 0.7), _view(0.12, 0.7)) is True
+    assert abs(d["offset"] - 24.0) < 1e-9 and abs(d["fontScale"] - 0.8) < 1e-9
+    n = {"type": "center-mark"}
+    assert scale_annotation_offset(n, _view(0.15, 0.7), _view(0.12, 0.7)) is True
+    assert abs(n["fontScale"] - 0.8) < 1e-9
 
 
 def test_same_ratio_no_change():

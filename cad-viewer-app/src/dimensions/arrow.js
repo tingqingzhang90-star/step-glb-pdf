@@ -73,9 +73,10 @@ export function buildLinearArrows(start, end, unit, text, mode = 'auto') {
 
 // 尺寸线两端实际起止：outward 时等于箭头尖端；inward 时穿过箭头向外延伸。
 // extStartPx / extEndPx: 可选，分别覆盖全局 LINE_EXTENSION_PX（单侧独立调整延长量）。
-export function extendLinearLine(start, end, outward, unit, extStartPx, extEndPx) {
-  const extS = extStartPx ?? LINE_EXTENSION_PX
-  const extE = extEndPx ?? LINE_EXTENSION_PX
+export function extendLinearLine(start, end, outward, unit, extStartPx, extEndPx, fs = 1) {
+  // 默认延长量随 fs 缩放;用户显式存的 extensionPx 是数据锚点保持原值
+  const extS = extStartPx ?? LINE_EXTENSION_PX * fs
+  const extE = extEndPx ?? LINE_EXTENSION_PX * fs
   if (outward) {
     return { lineStart: start, lineEnd: end }
   }

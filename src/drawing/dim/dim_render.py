@@ -121,6 +121,16 @@ def _texts_and_final(prims, text, custom_text, label=None, label_after=None,
     display_text = text
     for t in prims.get("texts", []):
         t["fontScale"] = fs
+    # 箭头以箭尖(第一点)为锚点等比缩放,与字号同步;箭尖仍贴被测边
+    if abs(fs - 1.0) > 1e-9:
+        for arrow in prims.get("arrows", []):
+            if arrow:
+                tip = arrow[0]
+                for i in range(1, len(arrow)):
+                    arrow[i] = (tip[0] + (arrow[i][0] - tip[0]) * fs,
+                                tip[1] + (arrow[i][1] - tip[1]) * fs)
+        for mark in prims.get("center_marks", []):
+            mark["r"] = mark.get("r", 0.0) * fs
     if custom_text:
         display_text = custom_text
         prims["text"] = custom_text
@@ -192,15 +202,20 @@ DIAMETER_TEXT_GAP = dim_diameter_text_gap_px()
 BOLT_MARK_SCALE = 1.6
 BOLT_MIN_CIRCLES = 3
 
+# 当前渲染标注的 fontScale(build_dim_primitives 入口设置),供纯视觉长度
+# 辅助函数读取;渲染是单线程同步过程,出口会恢复为 1.0。
+_CUR_FS = 1.0
 
-def _ext_line(p, e):
-    """延伸线从被测点 p 画到尺寸线点 e,并越过尺寸线一小段"""
+
+def _ext_line(p, e, fs=None):
+    """延伸线从被测点 p 画到尺寸线点 e,并越过尺寸线一小段(出头量随 fs 缩放)"""
     dx, dy = e[0] - p[0], e[1] - p[1]
     ln = math.hypot(dx, dy)
     if ln < 1e-6:
         return (p, e)
-    return (p, (e[0] + dx / ln * EXT_OVERSHOOT,
-                e[1] + dy / ln * EXT_OVERSHOOT))
+    over = EXT_OVERSHOOT * (_CUR_FS if fs is None else fs)
+    return (p, (e[0] + dx / ln * over,
+                e[1] + dy / ln * over))
 
 
 def _pdf_text_angle(unit):
@@ -217,8 +232,8 @@ def _pdf_text_angle(unit):
     return -a
 
 
-def _linear_text(unit, mid, text, slide=0.0):
-    """文字置于尺寸线上,沿线滑动 slide,再沿法向偏移 TEXT_GAP
+def _linear_text(unit, mid, text, slide=0.0, fs=None):
+    """文字置于尺寸线上,沿线滑动 slide,再沿法向偏移 TEXT_GAP×fs。
 
     水平尺寸线文字在上方,竖直在左侧(GB,且避开旋转字身压线),
     斜线法向统一朝视觉上方,避免文字落到线下。
@@ -228,8 +243,9 @@ def _linear_text(unit, mid, text, slide=0.0):
         nx, ny = -1.0, 0.0
     elif ny > 0:                 # 其余:法向统一朝视觉上方(y 向下坐标)
         nx, ny = -nx, -ny
-    return {"pos": (mid[0] + unit[0] * slide + nx * TEXT_GAP,
-                    mid[1] + unit[1] * slide + ny * TEXT_GAP),
+    gap = TEXT_GAP * (_CUR_FS if fs is None else fs)
+    return {"pos": (mid[0] + unit[0] * slide + nx * gap,
+                    mid[1] + unit[1] * slide + ny * gap),
             "text": text, "angle": _pdf_text_angle(unit),
             "anchor": "middle"}
 
@@ -241,7 +257,10 @@ def build_dim_primitives(ann, segs, views):
         dict: {lines, ext_lines, arrows, texts, arcs, center_marks, text}
         或 None(几何构建失败)
     """
+    global _CUR_FS
     dtype = ann.get("type")
+    font_scale = float(ann.get("fontScale") or 1.0)
+    _CUR_FS = font_scale
     # 直径文字已由 builder 统一生成(保留 ø),这里不再用原始 customText 覆盖
     custom = None if dtype == "diameter" else ann.get("customText") or None
     label = ann.get("label") or None
@@ -267,9 +286,9 @@ def build_dim_primitives(ann, segs, views):
         else:
             seg, view0 = segs[0], views[0]
         if ann.get("diameterMode") == "leader":
-            prims = _diameter_leader(ann, seg, view0)
+            prims = _diameter_leader(ann, seg, view0, font_scale)
         else:
-            prims = _diameter(ann, seg, view0)
+            prims = _diameter(ann, seg, view0, font_scale)
     elif dtype == "angle":
         prims = (_angle_points(ann, segs, views)
                  if ann.get("angleMode") == "points" else _angle(ann, segs, views))
@@ -303,7 +322,8 @@ def _linear_single(ann, segs, views):
         mm_val = basis["len"] / (view["scale"] * (view["k"] or 1.0))
     text = format_mm(mm_val)
     arrows = build_linear_arrows(e1, e2, unit, text, _arrow_mode(ann))
-    dim_start, dim_end = extend_linear_line(e1, e2, arrows["outward"], unit, *_line_extension(ann))
+    dim_start, dim_end = extend_linear_line(e1, e2, arrows["outward"], unit,
+                                            *_line_extension(ann), fs=_CUR_FS)
     mid = ((e1[0] + e2[0]) / 2, (e1[1] + e2[1]) / 2)
     return {
         "lines": [_ext_line(p1, e1), _ext_line(p2, e2)],
@@ -380,7 +400,8 @@ def _linear_motor_envelope(ann, segs, views):
 
     arrows = build_linear_arrows(dim_base, dim_end_base, unit, text, _arrow_mode(ann))
     dim_start, dim_end = extend_linear_line(
-        dim_base, dim_end_base, arrows["outward"], unit, *_line_extension(ann))
+        dim_base, dim_end_base, arrows["outward"], unit,
+        *_line_extension(ann), fs=_CUR_FS)
     mid = ((dim_base[0] + dim_end_base[0]) / 2.0,
            (dim_base[1] + dim_end_base[1]) / 2.0)
     return {
@@ -423,7 +444,8 @@ def _linear_parallel(ann, segs, views):
         mm_val = distance / (v1["scale"] * (v1["k"] or 1.0))
     text = format_mm(mm_val)
     arrows = build_linear_arrows(dim_base, dim_end, normal, text, _arrow_mode(ann))
-    dim_start, dim_end = extend_linear_line(dim_base, dim_end, arrows["outward"], normal, *_line_extension(ann))
+    dim_start, dim_end = extend_linear_line(dim_base, dim_end, arrows["outward"], normal,
+                                            *_line_extension(ann), fs=_CUR_FS)
     mid = ((dim_base[0] + dim_end[0]) / 2, (dim_base[1] + dim_end[1]) / 2)
     return {
         "lines": [_ext_line(start, dim_base), _ext_line(end, dim_end)],
@@ -457,7 +479,8 @@ def _linear_center(ann, segs, views):
         mm_val = basis["len"] / (v1["scale"] * (v1["k"] or 1.0))
     text = format_mm(mm_val)
     arrows = build_linear_arrows(e1, e2, basis["unit"], text, _arrow_mode(ann))
-    dim_start, dim_end = extend_linear_line(e1, e2, arrows["outward"], basis["unit"], *_line_extension(ann))
+    dim_start, dim_end = extend_linear_line(e1, e2, arrows["outward"], basis["unit"],
+                                            *_line_extension(ann), fs=_CUR_FS)
     mid = ((e1[0] + e2[0]) / 2, (e1[1] + e2[1]) / 2)
     return {
         "lines": [_ext_line(c1, e1), _ext_line(c2, e2)],
@@ -500,7 +523,8 @@ def _linear_circle_edge(ann, segs, views):
         mm_val = d / (vc["scale"] * (vc["k"] or 1.0))
     text = format_mm(mm_val)
     arrows = build_linear_arrows(foot_c, foot_f, basis["perp"], text, _arrow_mode(ann))
-    dim_start, dim_end = extend_linear_line(foot_c, foot_f, arrows["outward"], basis["perp"], *_line_extension(ann))
+    dim_start, dim_end = extend_linear_line(foot_c, foot_f, arrows["outward"], basis["perp"],
+                                            *_line_extension(ann), fs=_CUR_FS)
     mid = ((foot_c[0] + foot_f[0]) / 2, (foot_c[1] + foot_f[1]) / 2)
     return {
         "lines": [_ext_line(c, foot_c), _ext_line(f, foot_f)],
@@ -567,7 +591,7 @@ def _diameter_text(custom_text, mm_val):
     return custom if any(symbol in custom for symbol in _DIAMETER_SYMBOLS) else f"ø{custom}"
 
 
-def _diameter(ann, seg, view):
+def _diameter(ann, seg, view, font_scale=1.0):
     circ = to_circle(seg)
     if not circ or not view:
         return None
@@ -600,11 +624,12 @@ def _diameter(ann, seg, view):
     # setFont(font_mm) 的字号数值以 mm 计,而 stringWidth 返回值 = em宽×字号,
     # 数值上就是图纸单位宽,不能再乘 pt→mm 系数(否则测宽只有实际值的
     # 1/2.83,文字贴线位置整体内移)。前端 measureTextWidth 同为该字号实测宽。
-    text_w = _measure_text_width(text)
+    text_w = _measure_text_width(text, font_scale)
     slide = ann.get("textSlide") or 0.0
     along = (text_w if d[0] >= 0 else 0.0) - slide
-    text_pos = (leader_end[0] - d[0] * along + perp[0] * DIAMETER_TEXT_GAP,
-                leader_end[1] - d[1] * along + perp[1] * DIAMETER_TEXT_GAP)
+    text_gap = DIAMETER_TEXT_GAP * _CUR_FS
+    text_pos = (leader_end[0] - d[0] * along + perp[0] * text_gap,
+                leader_end[1] - d[1] * along + perp[1] * text_gap)
     # 引用圆为部分弧且箭头接触角处缺失时,从弧断点无缝补一段圆弧(与前端一致)
     patch = arc_patch_range(seg, circ, angle)
     arcs = [build_circle_patch_arc(cx, cy, r, patch)] if patch else []
@@ -618,7 +643,7 @@ def _diameter(ann, seg, view):
     }
 
 
-def _diameter_leader(ann, seg, view):
+def _diameter_leader(ann, seg, view, font_scale=1.0):
     """引线直径标注:水平文字线 + 折线引线 + 箭头指向圆周"""
     circ = to_circle(seg)
     if not circ or not view:
@@ -658,14 +683,14 @@ def _diameter_leader(ann, seg, view):
     # 宽、总长按三段文字宽度之和。
     label = ann.get("label") or ""
     label_after = ann.get("labelAfter") or ""
-    label_w = _measure_text_width(label) if label else 0.0
-    after_w = _measure_text_width(label_after) if label_after else 0.0
-    value_w = _measure_text_width(text)
-    text_w = label_w + value_w + after_w + 4.0
+    label_w = _measure_text_width(label, font_scale) if label else 0.0
+    after_w = _measure_text_width(label_after, font_scale) if label_after else 0.0
+    value_w = _measure_text_width(text, font_scale)
+    text_w = label_w + value_w + after_w + 4.0 * font_scale
     left_pad = label_w
     # 文字与水平搁置线的间距由 cad_viewer_style.json 的 dim.diameter.text_gap_px 配置
     # (与前端 core.js LEADER_TEXT_GAP 共用同一份 json)
-    text_gap = DIAMETER_TEXT_GAP
+    text_gap = DIAMETER_TEXT_GAP * _CUR_FS
 
     # 折点取哪一端:圆在文字左边取文字线左端(搁置线向右铺开),反之取右端。
     # 与前端 leaderBendFromLeft 同一判据,保证文字摆到圆哪侧搁置线都朝另一侧展开。
@@ -737,9 +762,9 @@ def _diameter_leader(ann, seg, view):
 
 
 def angle_text_outside_offset():
-    """角度文字外侧偏移 = 半字高 + 配置间距 + 1 余量,与前端
+    """角度文字外侧偏移 = (半字高 + 配置间距 + 1 余量)×fs,与前端
     core.js angleTextOutsideOffset 同式。文字水平,半字高是径向最小占位。"""
-    return dim_text_font_mm() / 2.0 + dim_angle_text_gap_px() + 1.0
+    return (dim_text_font_mm() / 2.0 + dim_angle_text_gap_px() + 1.0) * _CUR_FS
 
 
 def _angle(ann, segs, views):
@@ -850,12 +875,12 @@ def _angle_points(ann, segs, views):
         overshoot = ANGLE_EXT_OVERSHOOT
     # 尺寸界线越过弧的长度随弧半径按比例收缩: 固定 30px 在小半径下会比弧本身
     # 还长(延伸线甩出老远); 既有标注存的大 overshoot 在此同样被钳制
-    overshoot = max(4.0, min(float(overshoot), radius * 0.15))
+    overshoot = max(4.0, min(float(overshoot), radius * 0.15)) * _CUR_FS
     # 箭头放在弧两端(与尺寸界线交点), 弧两端各接一段直线延长线:
     # 延长线沿切线(即箭头轴线)走直线, 从箭头尾部底中心穿出; 长度由
     # dim.angle.arc_ext_px 配置(默认 20px)。不能继续沿圆弧延伸: 圆弧与
     # 箭头轴线在尾部附近因曲率不共线, 放大看会像从尾部底一角冒出来。
-    tail_len = dim_angle_arc_ext_px()
+    tail_len = dim_angle_arc_ext_px() * _CUR_FS
     ap1 = (vertex[0] + math.cos(start) * radius, vertex[1] + math.sin(start) * radius)
     ap2 = (vertex[0] + math.cos(end) * radius, vertex[1] + math.sin(end) * radius)
     tan1 = (-math.sin(start), math.cos(start))
