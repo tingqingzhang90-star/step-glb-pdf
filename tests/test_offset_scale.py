@@ -1,0 +1,52 @@
+# -*- coding: utf-8 -*-
+"""回归:图纸比例变化时按 r_target/r_base 缩放标注 offset。"""
+import os
+import sys
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(_PROJECT_ROOT, "src"))
+
+from drawing.dim.dim_rebind import drawing_ratio, scale_annotation_offset
+
+
+def _view(k, s):
+    return {"bbox": {"scale": k}, "scale": s}
+
+
+def test_drawing_ratio_is_k_times_s():
+    assert abs(drawing_ratio(_view(0.1512, 0.7)) - 0.1512 * 0.7) < 1e-9
+    assert abs(drawing_ratio({"k": 0.2, "scale": 0.5}) - 0.1) < 1e-9
+
+
+def test_linear_offset_scaled_by_ratio():
+    ann = {"type": "linear", "mode": "single", "offset": 20.0}
+    base = _view(0.15, 0.7)   # r0 = 0.105
+    target = _view(0.12, 0.7)  # r1 = 0.084, ratio = 0.8
+    assert scale_annotation_offset(ann, base, target) is True
+    assert abs(ann["offset"] - 16.0) < 1e-9
+
+
+def test_negative_offset_keeps_sign():
+    ann = {"type": "linear", "mode": "parallel", "offset": -15.0}
+    scale_annotation_offset(ann, _view(0.15, 0.7), _view(0.12, 0.7))
+    assert abs(ann["offset"] - (-12.0)) < 1e-9
+
+
+def test_diameter_and_no_offset_untouched():
+    d = {"type": "diameter", "offset": 30.0}
+    assert scale_annotation_offset(d, _view(0.15, 0.7), _view(0.12, 0.7)) is False
+    assert d["offset"] == 30.0
+    n = {"type": "linear", "offset": None}
+    assert scale_annotation_offset(n, _view(0.15, 0.7), _view(0.12, 0.7)) is False
+
+
+def test_same_ratio_no_change():
+    ann = {"type": "linear", "offset": 10.0}
+    assert scale_annotation_offset(ann, _view(0.15, 0.7), _view(0.15, 0.7)) is False
+    assert ann["offset"] == 10.0
+
+
+def test_zero_ratio_no_change():
+    ann = {"type": "linear", "offset": 10.0}
+    assert scale_annotation_offset(ann, _view(0, 0.7), _view(0.12, 0.7)) is False
+    assert ann["offset"] == 10.0

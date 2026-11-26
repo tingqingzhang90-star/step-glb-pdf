@@ -171,6 +171,11 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
                     ann["offset"] = offsets[ann["id"]]
     layout_groups.relocate_groups(placements, annotations, template_doc, sheet,
                                   _all_groups(placements, template_doc), margin)
+    # 最终 clamp 必须最后:避让改了 offset、relocate 改了 view.x/y,两者都会
+    # 改变尺寸线绝对位置,提前 clamp 的结果会失效。处理顺序锁定为:
+    # 缩放(重绑时) → 断裂 → 避让 → 整组平移 → clamp。
+    clamped += [c for c in _clamp_dim_offsets(placements, annotations,
+                                              rebound, frame) if c not in clamped]
     remaining = layout_groups.conflicts(placements, annotations, template_doc, sheet, margin)
     if remaining:
         logger.warning("overlong_fit model=%s unresolved=%s",

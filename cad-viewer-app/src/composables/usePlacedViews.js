@@ -90,16 +90,19 @@ export function usePlacedViews({ sheetWidth, sheetHeight }) {
     view.scale = newScale
   }
 
+  /** 返回新旧比例,供调用方同步缩放标注 offset(保持标注相对零件位置) */
   function applyGlobalScale(newScale) {
+    const oldScale = globalScale.value
     globalScale.value = newScale
     for (const v of placedViews.value) {
       zoomViewAroundCenter(v, newScale)
     }
+    return oldScale && oldScale > 0 ? newScale / oldScale : null
   }
 
   /** 属性面板修改全局比例 */
   function onViewScaleChange(newScale) {
-    applyGlobalScale(Math.max(0.1, Math.min(5, newScale)))
+    return applyGlobalScale(Math.max(0.1, Math.min(5, newScale)))
   }
 
   /** 工具栏"适应":按所有视图最大长边统一缩放 */
@@ -111,7 +114,7 @@ export function usePlacedViews({ sheetWidth, sheetHeight }) {
     }
     if (maxExtent < 0.01) return
     const targetLongEdge = Math.min(sheetWidth.value * 0.6, sheetHeight.value * 0.6)
-    applyGlobalScale(Math.max(0.1, Math.min(5, targetLongEdge / maxExtent)))
+    return applyGlobalScale(Math.max(0.1, Math.min(5, targetLongEdge / maxExtent)))
   }
 
   /** 从源文件批量载入视图(精确还原位置/比例,免重投影) */

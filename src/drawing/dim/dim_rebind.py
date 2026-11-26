@@ -25,6 +25,32 @@ def _by_id(profile):
     return {a["id"]: a for a in profile["anchors"]}
 
 
+def drawing_ratio(view: dict) -> float:
+    """视图的图纸比例 = bbox.scale(mm→画布px) × scale(画布px→图纸mm)。"""
+    bbox = view.get("bbox") or {}
+    k = float(bbox.get("scale") or view.get("k") or 0.0)
+    s = float(view.get("scale") or 1.0)
+    return k * s
+
+
+def scale_annotation_offset(ann: dict, base_view: dict,
+                            target_view: dict) -> bool:
+    """按图纸比例变化缩放标注 offset,保持尺寸线相对零件的物理位置不变。
+
+    offset 是图纸 mm 长度,不随缩放;而零件锚点随 bbox.scale×view.scale
+    缩放。比例变化时若不换算 offset,尺寸线相对零件就会漂移。按
+    r_target/r_base 缩放即可抵消,与前端 textLeftLocal 的局部坐标语义等价。
+    """
+    if ann.get("type") != "linear" or ann.get("offset") is None:
+        return False
+    r0 = drawing_ratio(base_view)
+    r1 = drawing_ratio(target_view)
+    if r0 <= 1e-9 or r1 <= 1e-9 or abs(r1 - r0) < 1e-9:
+        return False
+    ann["offset"] = float(ann["offset"]) * r1 / r0
+    return True
+
+
 def compensation_ctx(base_profile, target_profile):
     """从基准/目标锚点构造位移补偿参数"""
     b = _by_id(base_profile)

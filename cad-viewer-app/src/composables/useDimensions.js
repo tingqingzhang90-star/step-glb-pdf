@@ -178,6 +178,17 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     return hits
   })
 
+  /** 视图比例变化时按比例缩放线性标注 offset,保持尺寸线相对零件位置不变。
+   *  offset 是图纸 mm 绝对长度,零件锚点随 view.scale 缩放,必须同步换算。 */
+  function scaleDimensionsForRatio(ratio) {
+    if (!ratio || Math.abs(ratio - 1) < 1e-9) return
+    for (const dim of dimensions.value) {
+      if (dim.type === 'linear' && typeof dim.offset === 'number') {
+        dim.offset *= ratio
+      }
+    }
+  }
+
   /** 属性面板编辑标注字段(customText/label/bind_motor),直接改对象触发重渲染。
    *  文本字段每键触发:只在一段编辑的首次按键记录快照,后续按键合并,撤销时
    *  整段回退;开关字段(bind_motor)每次切换都是离散操作,必须每次都记录。 */
@@ -486,7 +497,7 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     dimensionColor, dimensionColorPresets, dimensions, selectedDimId, dimDragging,
     renderedDimensions, dimHighlightEdges, dimHoveredId, selectedDim, setDimField,
     boltCircleHits,
-    setDimensions,
+    setDimensions, scaleDimensionsForRatio,
     dimContextMenu, openDimContextMenu, closeDimContextMenu, setDimArrowMode,
     toggleTool, onDimEdgeSelect, onMotorEnvelopePick, onDimMouseDown, onDimTextMouseDown,
     onDimExtensionHandleDown, onDimDragMove,

@@ -56,7 +56,7 @@
         <el-button-group>
           <el-button size="small" :icon="ZoomIn" :disabled="!viewsLoaded" @click="zoomSheet(1.2)">放大</el-button>
           <el-button size="small" :icon="ZoomOut" :disabled="!viewsLoaded" @click="zoomSheet(0.8)">缩小</el-button>
-          <el-button size="small" :disabled="!viewsLoaded" @click="resetCanvas">适应</el-button>
+          <el-button size="small" :disabled="!viewsLoaded" @click="handleResetCanvas">适应</el-button>
         </el-button-group>
         <el-divider direction="vertical" />
         <el-button size="small" :icon="RefreshLeft" :disabled="!canUndo" @click="undo">撤销</el-button>
@@ -186,7 +186,7 @@
         <el-button-group>
           <el-button size="small" :icon="ZoomIn" :disabled="!viewerReady" @click="zoomSheet(1.2)">放大</el-button>
           <el-button size="small" :icon="ZoomOut" :disabled="!viewerReady" @click="zoomSheet(0.8)">缩小</el-button>
-          <el-button size="small" :disabled="!viewerReady" @click="resetCanvas">适应</el-button>
+          <el-button size="small" :disabled="!viewerReady" @click="handleResetCanvas">适应</el-button>
         </el-button-group>
         <el-divider direction="vertical" />
         <el-button size="small" :icon="RefreshLeft" :disabled="!canUndo" @click="undo">撤销</el-button>
@@ -736,7 +736,7 @@
           </div>
           <div class="prop-row stacked">
             <span class="prop-label">全局比例</span>
-            <el-input-number :model-value="selectedView.scale" :min="0.1" :max="5" :step="0.1" size="small" class="prop-input" @update:model-value="onViewScaleChange" />
+            <el-input-number :model-value="selectedView.scale" :min="0.1" :max="5" :step="0.1" size="small" class="prop-input" @update:model-value="handleViewScaleChange" />
           </div>
           <div class="prop-row">
             <span class="prop-label">位置</span>
@@ -1045,8 +1045,20 @@ const {
   toggleTool, onDimEdgeSelect, onMotorEnvelopePick, onDimMouseDown, onDimTextMouseDown, onDimExtensionHandleDown, onDimDragMove, onGlobalDimMouseUp,
   onKeyDown, selectDim, onDimClick,   onSvgMouseDown: onSvgMouseDownDim, onSvgMouseMove,
   onSvgMouseLeave, clearTransientSelection, removeByView, resetAll, setDimensions,
+  scaleDimensionsForRatio,
   undo, canUndo, redo, canRedo, endFieldEdit
 } = useDimensions({ placedViews, selectedViewId, coords, getMotorEnvelope })
+
+// 视图比例变化时同步缩放标注 offset:保持尺寸线相对零件的物理位置不变。
+// 必须在 useDimensions 之后定义(依赖 scaleDimensionsForRatio)。
+function handleViewScaleChange(newScale) {
+  const ratio = onViewScaleChange(newScale)
+  if (ratio) scaleDimensionsForRatio(ratio)
+}
+function handleResetCanvas() {
+  const ratio = resetCanvas()
+  if (ratio) scaleDimensionsForRatio(ratio)
+}
 
 function closeAllContextMenus() {
   closeContextMenu()
