@@ -58,11 +58,22 @@ def test_quarter_angle_arc_and_text():
     assert arc[1] == pytest.approx((300.0, 0.0), abs=1e-6)
     assert arc[-2] == pytest.approx((0.0, 300.0), abs=1e-6)
     assert arc[-1] == pytest.approx((-tail, 300.0), abs=1e-6)
-    # 文字落在弧内侧的角平分线上(间距由 dim.angle.text_gap_px 配置)
+    # 文字落在弧外侧的角平分线上(偏移按字号 + dim.angle.text_gap_px 配置)
     tx, ty = prims["texts"][0]["pos"]
     assert math.hypot(tx, ty) == pytest.approx(
-        300.0 - dim_style.dim_angle_text_gap_px(), abs=0.01)
+        300.0 + dim_render.angle_text_outside_offset(), abs=0.01)
     assert tx == pytest.approx(ty, abs=0.01)
+
+
+def test_angle_text_outside_arc_by_half_font_height():
+    """文字在弧外侧,径向间隔 >= 半字高,任何倾角都不压弧线"""
+    view = _view()
+    prims = dim_render._angle_points(_ann(300.0), _quarter_segs(), [view] * 3)
+    tx, ty = prims["texts"][0]["pos"]
+    half_font = dim_style.dim_text_font_mm() / 2.0
+    assert math.hypot(tx, ty) - 300.0 >= half_font
+    # 间距随字号增长(不是固定 1px 硬编码)
+    assert dim_render.angle_text_outside_offset() > half_font
 
 
 def test_angle_config_values_are_applied():
@@ -75,7 +86,7 @@ def test_angle_config_values_are_applied():
     assert arc[-1] == pytest.approx((-tail, 300.0), abs=1e-6)
     tx, ty = prims["texts"][0]["pos"]
     assert math.hypot(tx, ty) == pytest.approx(
-        300.0 - dim_style.dim_angle_text_gap_px(), abs=0.01)
+        300.0 + dim_render.angle_text_outside_offset(), abs=0.01)
 
 
 def test_arc_tail_is_collinear_with_arrow_axis():

@@ -1171,7 +1171,8 @@ export function createDimensionCore(deps, ctx) {
       arcPath: buildArcPath(inter.x, inter.y, radius, startAngle, endAngle),
       arrow1: buildArrowPoints(arrowP1, tan1, true),
       arrow2: buildArrowPoints(arrowP2, { x: -tan2.x, y: -tan2.y }, true),
-      textPos: { x: inter.x + Math.cos(midAngle) * (radius + 18), y: inter.y + Math.sin(midAngle) * (radius + 18) },
+      textPos: { x: inter.x + Math.cos(midAngle) * (radius + angleTextOutsideOffset()),
+                 y: inter.y + Math.sin(midAngle) * (radius + angleTextOutsideOffset()) },
       text: formatDeg(angle * 180 / Math.PI)
     }
   }
@@ -1209,6 +1210,14 @@ export function createDimensionCore(deps, ctx) {
   //   text_gap_px 文字相对弧的内侧间距    arc_ext_px 弧越过箭头尾部的延伸长度
   const ANGLE_TEXT_GAP = config.dim.angle?.text_gap_px ?? 4
   const ANGLE_ARC_EXT_PX = config.dim.angle?.arc_ext_px ?? 20
+
+  /** 角度文字相对弧半径的外侧偏移:按字号折算图纸单位的半字高 + 配置间距 + 1 余量。
+   *  文字保持水平,弧沿角平分线穿过时,半字高是径向最小占位;固定 1px 之类的
+   *  偏移远小于字高,倾斜角度标注的数值必然压在弧线上。 */
+  function angleTextOutsideOffset() {
+    const fontPx = config.dim.text.font_px * (config._px_to_mm_at_96dpi || 1)
+    return fontPx / 2 + ANGLE_TEXT_GAP + 1
+  }
 
   /** 点引用 → 图纸坐标:圆取圆心,直线按 pointKind 取端点(缺省起点) */
   function resolveDimPoint(ref) {
@@ -1274,8 +1283,8 @@ export function createDimensionCore(deps, ctx) {
     const tan1 = { x: -Math.sin(arrowAng1), y: Math.cos(arrowAng1) }
     const tan2 = { x: -Math.sin(arrowAng2), y: Math.cos(arrowAng2) }
     const midAngle = startAngle + sweep / 2
-    // 文字贴近弧: 半径足够时放弧内侧, 太小时放弧外侧(不再贴到顶点)
-    const textDist = (r - ANGLE_TEXT_GAP >= 14) ? r - ANGLE_TEXT_GAP : r + 10
+    // 文字放弧外侧,偏移按字号算(半字高 + 配置间距 + 余量),任何倾斜角度都不压弧
+    const textDist = r + angleTextOutsideOffset()
     return {
       type: 'angle',
       angleMode: 'points',
@@ -1294,7 +1303,7 @@ export function createDimensionCore(deps, ctx) {
       ],
       arrow1: buildArrowPoints(arrowP1, tan1, true),
       arrow2: buildArrowPoints(arrowP2, { x: -tan2.x, y: -tan2.y }, true),
-      // 文字放弧内侧(靠顶点一侧),与图纸上的样式一致
+      // 文字放弧外侧,按字号留出手写间距,不压在弧线上
       textPos: { x: vertex.x + Math.cos(midAngle) * textDist, y: vertex.y + Math.sin(midAngle) * textDist },
       text: formatDeg(sweep * 180 / Math.PI)
     }

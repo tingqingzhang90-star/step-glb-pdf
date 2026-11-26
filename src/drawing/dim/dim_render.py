@@ -727,6 +727,12 @@ def _diameter_leader(ann, seg, view):
     }
 
 
+def angle_text_outside_offset():
+    """角度文字外侧偏移 = 半字高 + 配置间距 + 1 余量,与前端
+    core.js angleTextOutsideOffset 同式。文字水平,半字高是径向最小占位。"""
+    return dim_text_font_mm() / 2.0 + dim_angle_text_gap_px() + 1.0
+
+
 def _angle(ann, segs, views):
     line1, line2 = to_line_seg(segs[0]), to_line_seg(segs[1])
     v1, v2 = views[0], views[1]
@@ -765,8 +771,8 @@ def _angle(ann, segs, views):
         "arcs": [build_arc_points(inter[0], inter[1], radius, start, end)],
         "arrows": [build_arrow_points(ap1, tan1, True),
                    build_arrow_points(ap2, (-tan2[0], -tan2[1]), True)],
-        "texts": [{"pos": (inter[0] + math.cos(mid_angle) * (radius + 18),
-                           inter[1] + math.sin(mid_angle) * (radius + 18)),
+        "texts": [{"pos": (inter[0] + math.cos(mid_angle) * (radius + angle_text_outside_offset()),
+                           inter[1] + math.sin(mid_angle) * (radius + angle_text_outside_offset())),
                    "text": text, "angle": 0.0, "anchor": "middle"}],
         "center_marks": [], "text": text,
     }
@@ -848,9 +854,9 @@ def _angle_points(ann, segs, views):
     tail1 = (ap1[0] - tan1[0] * tail_len, ap1[1] - tan1[1] * tail_len)
     tail2 = (ap2[0] + tan2[0] * tail_len, ap2[1] + tan2[1] * tail_len)
     mid = start + sweep / 2
-    # 文字贴近弧: 半径足够时放弧内侧, 太小时放弧外侧(间距由 dim.angle.text_gap_px 配置)
-    text_gap = dim_angle_text_gap_px()
-    text_dist = radius - text_gap if radius - text_gap >= 14 else radius + 10
+    # 文字放弧外侧:偏移按字号 + 配置间距算(与前端 angleTextOutsideOffset 同式),
+    # 任何倾斜角度都不压弧线。
+    text_dist = radius + angle_text_outside_offset()
     text = format_deg(sweep * 180 / math.pi)
     return {
         "lines": [_angle_ext_line(vertex, u1, l1, radius, overshoot),
