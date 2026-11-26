@@ -91,22 +91,38 @@ def _clamp_dim_offsets(placements: dict[str, dict], annotations: list[dict],
 
 
 def _break_long_views(placements: dict[str, dict], rebound: list[dict],
-                      annotations: list[dict], sheet: dict[str, Any],
+                      annotations: list[dict], template_doc: dict[str, Any],
                       margin: float) -> dict[str, dict[int, int]]:
-    """断裂所有长视图,并补偿 x 使内容中心不变,保持组内对齐。"""
+    """断裂长视图回基准模板宽度,补偿 x 使中心不变,恢复模板对齐。
+
+    气缸拉长只让视图局部 bbox 变宽,view.x 未随之调整,导致两端撑出图框。
+    基准模板的 contentBBox.width 就是该视图在图纸上的正常长度,断裂到
+    这个宽度即可让视图回到基准位置,同时解决越框/重叠/压表格。
+    """
+    sheet = template_doc.get("sheet") or {}
     inner = sheet_layout.frame_rect(sheet, margin)
-    target_width = (inner[2] - inner[0]) * 0.95
+    max_sheet_width = (inner[2] - inner[0]) * 0.95
+    base_widths = {}
+    for v in template_doc.get("views") or []:
+        cb = v.get("contentBBox") or {}
+        w = float(cb.get("width") or 0)
+        if w > 0:
+            base_widths[v.get("id")] = w
+
     idx_maps: dict[str, dict[int, int]] = {}
     for vid in break_view.pick_long_views(placements):
         p = placements[vid]
-        win = break_view.cut_window(p, target_width)
+        scale = float(p.get("scale") or 1.0)
+        base_w = base_widths.get(vid)
+        target_width = base_w * scale if base_w else max_sheet_width
+        win = break_view.cut_window(p, min(target_width, max_sheet_width))
         if not win:
             continue
         cs, ce, shift, ymin, ymax, _w = win
         idx_maps[vid] = break_view.rebuild_view_edges(
             p, cs, ce, shift, ymin, ymax)
         # 断裂使内容中心左移 shift/2(局部坐标),补回图纸坐标保持对齐
-        p["x"] += shift * float(p.get("scale") or 1.0) / 2
+        p["x"] += shift * scale / 2
     if idx_maps:
         # 先用旧 idx 同步代理边进 rebound.segs,再改 refs idx;反序会查不到映射
         _resync_rebound_segs(rebound, idx_maps)
@@ -142,7 +158,7 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
                 "clamped": clamped, "factor": 1.0, "is_break": False,
                 "conflicts": [], "ratio": round(drawing_ratio(placements), 4)}
 
-    idx_maps = _break_long_views(placements, rebound, annotations, sheet, margin)
+    idx_maps = _break_long_views(placements, rebound, annotations, template_doc, margin)
     layout_groups.relocate_groups(placements, annotations, template_doc, sheet,
                                   _all_groups(placements, template_doc), margin)
     remaining = layout_groups.conflicts(placements, annotations, template_doc, sheet, margin)

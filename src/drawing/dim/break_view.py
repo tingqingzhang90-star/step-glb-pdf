@@ -58,13 +58,14 @@ def cut_window(placement: dict, target_width: float | None = None
     scale = float(placement.get("scale") or 1.0)
     if scale <= 0:
         return None
-    excess = width * scale - target_width
-    if excess <= 0:
+    local_target = target_width / scale
+    if width <= local_target + 1e-6:
         return None
     bridge = max(6.0, width * _BRIDGE_RATIO)
-    cut_len = min(excess / scale + bridge, width * _MAX_CUT_RATIO)
+    cut_len = min(width - local_target + bridge, width * _MAX_CUT_RATIO)
     shift = cut_len - bridge
-    if shift <= 0:
+    local_result = width - shift
+    if shift <= 0 or local_result < local_target - 1e-6:
         return None
     center = (xmin + xmax) / 2
     cs, ce = center - cut_len / 2, center + cut_len / 2
