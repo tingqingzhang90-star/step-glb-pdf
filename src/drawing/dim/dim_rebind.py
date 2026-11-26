@@ -44,6 +44,14 @@ def _bbox_scale(view: dict) -> float:
     return float(bbox.get("scale") or view.get("k") or 0.0)
 
 
+def ref_view_id(item: dict) -> str | None:
+    """标注的引用视图 id:普通标注取 refs,分度圆标注只有 groupRefs"""
+    refs = (item.get("refs") or []) + (item.get("group_refs") or [])
+    if not refs:
+        return None
+    return (refs[0].get("ref") or {}).get("viewId")
+
+
 def scale_annotation_offset(ann: dict, base_view: dict,
                             target_view: dict) -> bool:
     """按图纸比例变化缩放标注长度,保持标注相对零件的位置与大小不变。

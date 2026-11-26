@@ -57,3 +57,24 @@ def test_rebind_survives_edge_index_drift():
     ctx = {"back": -1e9, "front": -1e9, "scale": 1.0, "delta": 0.0}
     seg, _score, idx = dim_rebind.match_edge(entry["seg"], "left", ctx, target)
     assert seg is wanted and idx == 2
+
+
+def test_group_only_annotation_refs_are_resolved_for_scale():
+    """分度圆直径只有 groupRefs、refs 为空,比例缩放必须回退到 group_refs 取 viewId"""
+    doc = _template([_circle(-173.0, 66.0, 13.0)])
+    doc["annotations"] = [{
+        "id": "pcd_1", "type": "diameter", "diameterMode": "leader",
+        "groupRefs": [{"viewId": "view_1", "idx": 0, "type": "edges"}],
+    }]
+    base_views = frontend_template.template_base_views(doc)
+    item = frontend_template.resolve_base_refs(doc, base_views)[0]
+    assert item["refs"] == []
+    assert len(item["group_refs"]) == 1
+    assert dim_rebind.ref_view_id(item) == "view_1"
+
+    ann = dict(item["dim"])
+    dim_rebind.scale_annotation_offset(
+        ann, {"bbox": {"scale": 0.15}, "scale": 0.7},
+        {"bbox": {"scale": 0.12}, "scale": 0.7})
+    assert abs(ann["fontScale"] - 0.8) < 1e-9
+

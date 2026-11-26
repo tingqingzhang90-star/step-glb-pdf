@@ -292,9 +292,8 @@ def generate_one_frontend(model_code, template_doc, base_views, base_refs,
             ann["spanMm"] = r["span_mm"]
         # offset 按图纸比例缩放,保持尺寸线相对零件的物理位置;必须在
         # 断裂/避让/clamp 之前完成,后续都基于缩放后的 offset 工作
-        refs = item.get("refs") or []
-        if refs:
-            vid = refs[0].get("ref", {}).get("viewId")
+        vid = dim_rebind.ref_view_id(item)
+        if vid:
             base_view = template_views.get(vid)
             target_view = placements.get(vid)
             if base_view and target_view:
