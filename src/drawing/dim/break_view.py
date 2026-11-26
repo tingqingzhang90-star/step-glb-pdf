@@ -95,7 +95,10 @@ def _lerp_y(seg: Seg, x: float) -> float:
 
 
 def _split_line(seg: Seg, cs: float, ce: float, shift: float) -> list[Seg]:
-    lo, hi = sorted((seg["x1"], seg["x2"]))
+    # 边线可能倒序(x1 > x2),切割必须按几何左右端点算,不能假设 x1 < x2;
+    # 否则右段会用错终点,生成一条跨越断口的错误长线。
+    (lo, lo_y), (hi, hi_y) = sorted(
+        ((seg["x1"], seg["y1"]), (seg["x2"], seg["y2"])))
     if hi <= cs:
         return [seg]
     if lo >= ce:
@@ -103,11 +106,11 @@ def _split_line(seg: Seg, cs: float, ce: float, shift: float) -> list[Seg]:
     meta = seg.get("meta")
     out: list[Seg] = []
     if lo < cs:
-        out.append({"type": "line", "x1": seg["x1"], "y1": seg["y1"],
+        out.append({"type": "line", "x1": lo, "y1": lo_y,
                     "x2": cs, "y2": _lerp_y(seg, cs), "meta": meta})
     if hi > ce:
         right = {"type": "line", "x1": ce, "y1": _lerp_y(seg, ce),
-                 "x2": seg["x2"], "y2": seg["y2"], "meta": meta}
+                 "x2": hi, "y2": hi_y, "meta": meta}
         out.append(_shift_seg(right, shift))
     return out
 
@@ -161,17 +164,73 @@ def spans_cut(seg: Seg, cs: float, ce: float) -> bool:
 
 
 def make_measure_proxy(seg: Seg, cs: float, ce: float, shift: float) -> Seg:
-    """几何为靠拢后两端连线,meta 保留 CAD 真值,供标注取真实长度。"""
+    """几何为靠拢后两端连线,meta 保留 CAD 真值,供标注取真实长度。
+
+    代理边两端用几何左右端点:左端不动、右端左移 shift,保持跨越断口
+    的"虚拟连续",标注尺寸线才能画成贯通的一条线。
+    """
     out = dict(seg)
     out["measure"] = True
     if seg.get("type") == "line":
-        out["x1"] = seg["x1"]
-        out["x2"] = seg["x2"] - shift
+        (lo, lo_y), (hi, hi_y) = sorted(
+            ((seg["x1"], seg["y1"]), (seg["x2"], seg["y2"])))
+        out["x1"], out["y1"] = lo, lo_y
+        out["x2"], out["y2"] = hi - shift, hi_y
     elif seg.get("type") == "polyline":
         pts = seg.get("points") or []
         if pts:
-            out["points"] = [[pts[0][0], pts[0][1]], [pts[-1][0] - shift, pts[-1][1]]]
+            out["points"] = [[pts[0][0], pts[0][1]],
+                             [pts[-1][0] - shift, pts[-1][1]]]
     return out
+
+
+def compress_inside_seg(seg: Seg, cs: float, ce: float,
+                        shift: float) -> Seg | None:
+    """把完全落在切窗内的边压缩到断口间隙,避免轮廓线在断口处断开。
+
+    HLR 输出的长轮廓是大量短段,单段不会横跨整个切窗,因此 spans_cut
+    恒为 False;切窗内的短段若被直接删除,断口就出现可见空洞。把这段
+    线性压到 cs..ce-shift,轮廓保持连续,meta.mm_coords 真值不变。
+    """
+    span = ce - cs
+    target = span - shift
+    if target <= 0:
+        return None
+
+    def cx(x: float) -> float:
+        return cs + (x - cs) * target / span
+
+    st = seg.get("type")
+    if st == "line":
+        lo, hi = sorted((seg["x1"], seg["x2"]))
+        if lo < cs - 1e-6 or hi > ce + 1e-6:
+            return None
+        out = dict(seg)
+        out["x1"], out["x2"] = cx(seg["x1"]), cx(seg["x2"])
+        return out
+    if st == "polyline":
+        pts = seg.get("points") or []
+        if not pts or any(p[0] < cs - 1e-6 or p[0] > ce + 1e-6 for p in pts):
+            return None
+        out = dict(seg)
+        out["points"] = [[cx(p[0]), p[1]] for p in pts]
+        return out
+    if st == "circle":
+        if not (cs <= seg["cx"] <= ce):
+            return None
+        out = dict(seg)
+        out["cx"] = cx(seg["cx"])
+        return out
+    return None
+
+
+def make_bridge_seg(seg: Seg, cs: float, ce: float, shift: float) -> Seg | None:
+    """为横跨切窗的长边补一条延续线,连接左右两段的断点。"""
+    if seg.get("type") != "line":
+        return None
+    return {"type": "line", "x1": cs, "y1": _lerp_y(seg, cs),
+            "x2": ce - shift, "y2": _lerp_y(seg, ce),
+            "meta": seg.get("meta")}
 
 
 def make_break_lines(cs: float, ce: float, shift: float,
@@ -200,18 +259,29 @@ def rebuild_view_edges(placement: dict[str, Seg], cs: float, ce: float,
     new: list[Seg] = []
     idx_map: dict[int, int] = {}
     proxies: dict[int, Seg] = {}
+    bridges: list[Seg] = []
     for i, seg in enumerate(old):
         if spans_cut(seg, cs, ce):
             proxies[i] = make_measure_proxy(seg, cs, ce, shift)
+            bridge = make_bridge_seg(seg, cs, ce, shift)
+            if bridge:
+                bridges.append(bridge)
         pieces = split_seg(seg, cs, ce, shift)
         kept = [p for p in pieces if p]
+        if not kept:
+            # 完全落在切窗内的短段:压缩到断口间隙,保持轮廓线连续。
+            # HLR 长轮廓被拆成大量短段,直接删除会在断口留下可见空洞。
+            squeezed = compress_inside_seg(seg, cs, ce, shift)
+            if squeezed is not None:
+                kept = [squeezed]
         if kept:
             idx_map[i] = len(new)
             new.extend(kept)
         else:
-            # 完全落在断裂窗口内的边被裁掉。为引用它的标注保留一条
-            # measure 代理边,既不渲染成乱线,也不会让 refs 越界悬空。
+            # 真正无几何的边:为引用它的标注保留 measure 代理,避免悬空。
             proxies[i] = make_measure_proxy(seg, cs, ce, shift)
+    # 横跨长边的延续线放在切割段之后、波浪线之前,不打乱 idx_map 下标。
+    new.extend(bridges)
     break_start = len(new)
     new.extend(make_break_lines(cs, ce, shift, ymin, ymax))
     proxy_start = len(new)

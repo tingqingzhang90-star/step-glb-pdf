@@ -110,6 +110,50 @@ def dim_line_points(ann: dict[str, Any], placements: dict[str, dict]) -> list[tu
     return [base, (base[0] + span[0], base[1] + span[1])]
 
 
+def spread_vertical_dims(annotations: list[dict[str, Any]],
+                         placements: dict[str, dict], frame: Rect,
+                         min_gap: float | None = None) -> list[str]:
+    """竖直标注断裂后按 x 错开,避免尺寸线/文字挤压重叠。
+
+    断裂把缸体中段压缩,竖直标注(尺寸线竖直、沿水平方向排列)的 x 随
+    引用边端点一起挤到一起。按尺寸线 x 排序,逐个把过近的标注沿其
+    offset 方向推开,保证相邻间距不小于 min_gap,同时不超出图框。
+    返回被修改的标注 id。
+    """
+    from drawing.dim.dim_style import dim_arrow_len_px, dim_text_font_mm, PX2MM
+
+    if min_gap is None:
+        # 竖直标注水平方向要容纳文字宽度(≈字号)+两侧箭头,再留一点间隙
+        min_gap = dim_text_font_mm() + 2 * dim_arrow_len_px() * PX2MM + 2.0
+
+    items: list[tuple[float, dict, float, tuple, tuple]] = []
+    for ann in annotations:
+        if ann.get("type") != "linear" or ann.get("mode") == "motor-envelope":
+            continue
+        basis = dim_line_basis(ann, placements)
+        if not basis:
+            continue
+        start, direction, _span = basis
+        if abs(direction[0]) < 0.9:
+            continue
+        off = float(ann.get("offset") or 0)
+        x = start[0] + direction[0] * off
+        items.append((x, ann, direction[0], start, direction))
+
+    items.sort(key=lambda t: t[0])
+    changed: list[str] = []
+    prev_x = None
+    for x, ann, dir_x, start, direction in items:
+        target_x = x if prev_x is None else max(x, prev_x + min_gap)
+        # 不越过图框右侧:给文字留半宽余量
+        target_x = min(target_x, frame[2] - min_gap / 2)
+        if abs(target_x - x) > 1e-6 and abs(dir_x) > 1e-9:
+            ann["offset"] = float(ann.get("offset") or 0) + (target_x - x) / dir_x
+            changed.append(str(ann.get("id") or ""))
+        prev_x = target_x
+    return changed
+
+
 def clamp_dim_offset(ann: dict[str, Any], placements: dict[str, dict],
                      frame: Rect) -> bool:
     """把越出图框的线性标注 offset 拉回边界内,返回是否修改。

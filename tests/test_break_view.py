@@ -104,5 +104,7 @@ def test_rebuild_view_edges_maps_edge_inside_cut_window():
     placement = {"segs": [inner], "hidden": []}
     idx_map = bv.rebuild_view_edges(placement, 100, 300, 180, 0, 100)
     assert 0 in idx_map, "完全落在断裂窗口内的边也必须有映射,否则标注 refs 悬空"
-    proxy = placement["segs"][idx_map[0]]
-    assert proxy["measure"] is True
+    squeezed = placement["segs"][idx_map[0]]
+    # 断口内短段压缩成可见边,保持轮廓连续;不再是不可见的 measure 代理
+    assert not squeezed.get("measure")
+    assert 100 <= squeezed["x1"] <= 120 and 100 <= squeezed["x2"] <= 120

@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 from drawing.dim import break_view, layout_groups, sheet_layout
-from drawing.dim.dim_bounds import clamp_dim_offset
+from drawing.dim.dim_bounds import clamp_dim_offset, spread_vertical_dims
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +159,16 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
                 "conflicts": [], "ratio": round(drawing_ratio(placements), 4)}
 
     idx_maps = _break_long_views(placements, rebound, annotations, template_doc, margin)
+    # 断裂压缩后竖直标注的 x 挤到一起,按尺寸线间距错开;同步到 rebound 副本
+    if idx_maps:
+        spread = spread_vertical_dims(annotations, placements, frame)
+        if spread:
+            offsets = {str(a.get("id")): a.get("offset") for a in annotations
+                       if a.get("id") in spread}
+            for item in rebound:
+                ann = item.get("annotation")
+                if ann is not None and ann.get("id") in offsets:
+                    ann["offset"] = offsets[ann["id"]]
     layout_groups.relocate_groups(placements, annotations, template_doc, sheet,
                                   _all_groups(placements, template_doc), margin)
     remaining = layout_groups.conflicts(placements, annotations, template_doc, sheet, margin)
