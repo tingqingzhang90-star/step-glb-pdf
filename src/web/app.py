@@ -16,7 +16,7 @@ _SRC_DIR = os.path.dirname(_HERE)
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from flask import Flask, send_from_directory
+from flask import Flask, request, send_from_directory
 
 from web import env_settings, task_pool
 from web import common
@@ -38,6 +38,10 @@ def create_app() -> Flask:
         resp.headers.set("Access-Control-Allow-Origin", "*")
         resp.headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         resp.headers.set("Access-Control-Allow-Headers", "Content-Type")
+        # 动态 API 一律不缓存:源文件/模板保存后浏览器若用启发式缓存,
+        # 刷新会拿到旧内容,表现为"保存了却没生效"。静态资源不带 /api/ 前缀。
+        if request.path.startswith("/api/"):
+            resp.headers.set("Cache-Control", "no-store")
         return resp
 
     # OCC 任务池懒创建于子进程;此处仅初始化单例(读 worker 数、建日志目录)

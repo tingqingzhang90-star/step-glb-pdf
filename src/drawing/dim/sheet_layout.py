@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from drawing.dim.dim_bounds import dim_line_points
+
 INNER_MARGIN_MM = 20.0
 MIN_SCALE = 0.35
 _ANNO_PAD_MM = 10.0
+ANNO_PAD_MM = _ANNO_PAD_MM
 _AVOID_GAP_MM = 3.0
 
 Rect = tuple[float, float, float, float]
@@ -76,7 +79,7 @@ def _seg_endpoints(seg: dict[str, Any]) -> tuple[tuple, tuple] | None:
 
 
 def annotation_rect(ann: dict[str, Any], placements: dict[str, dict]) -> Rect | None:
-    """标注在图纸坐标下的近似矩形:引用端点包围盒外扩文字余量。"""
+    """标注在图纸坐标下的矩形:引用端点与尺寸线一起参与越框判定。"""
     pts: list[tuple] = []
     for seg, p in _ref_segments(ann, placements):
         ends = _seg_endpoints(seg)
@@ -84,6 +87,7 @@ def annotation_rect(ann: dict[str, Any], placements: dict[str, dict]) -> Rect | 
             continue
         s, ox, oy = p["scale"], p["x"], p["y"]
         pts.extend((ox + lx * s, oy + ly * s) for lx, ly in ends)
+    pts.extend(dim_line_points(ann, placements))
     if not pts:
         return None
     pad = _ANNO_PAD_MM
@@ -181,7 +185,7 @@ def _table_obstacles(template_doc: dict[str, Any]) -> list[Rect]:
 
 def _overlap(a: Rect, b: Rect, gap: float = _AVOID_GAP_MM) -> bool:
     return not (a[2] + gap <= b[0] or b[2] + gap <= a[0]
-                or a[3] + gap <= b[1] or b[3] + gap <= a[1])
+                or a[3] + gap <= b[1] or b[3] <= a[1] + gap)
 
 
 def _union(*rects: Rect | None) -> Rect | None:

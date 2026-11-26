@@ -11,11 +11,25 @@ import os
 from flask import Blueprint, jsonify, request, send_file, redirect
 
 from drawing import frontend_template
+from drawing.dim.dim_bounds import clamp_dim_offset
+from drawing.dim.sheet_layout import ANNO_PAD_MM, INNER_MARGIN_MM, frame_rect
 from web import common
 from web.blueprints import template_helpers as th
 from core import storage
 
 bp = Blueprint("template", __name__)
+
+# 与 drawing_sources 蓝图一致的目录名白名单:字母数字、中文、空格、下划线、连字符、点
+_SOURCE_NAME_CHARS = set(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    "_.- " + "".join(chr(c) for c in range(0x4E00, 0x9FFF + 1))
+)
+
+
+def _safe_source_name(name):
+    """拒绝路径穿越与非法字符(source_dir 来自前端 URL 参数)"""
+    return (bool(name) and name not in (".", "..")
+            and all(ch in _SOURCE_NAME_CHARS for ch in name))
 
 
 def _to_out_rel(relpath):
@@ -85,10 +99,22 @@ def _write_prepare_meta(model, template_id, template_doc, shape_path, unmatched)
 
 @bp.route("/api/drawing-template", methods=["POST"])
 def api_save_drawing_template():
-    """保存前端编辑器当前图纸为实例模板"""
+    """保存前端编辑器当前图纸为实例模板
+
+    query 参数 source_dir 给出「继续标注」会话正在编辑的源文件目录时,
+    同一份 doc 同时写回 output/<source_dir>/drawing_source.json。
+    否则刷新页面仍从旧源文件灌回画布,用户看到的还是保存前的内容。
+    """
     doc = request.get_json(silent=True)
     if not isinstance(doc, dict):
         return jsonify({"ok": False, "error": "请求体必须是 JSON 对象"}), 400
+    source_dir = (request.args.get("source_dir") or "").strip()
+    if source_dir:
+        if not _safe_source_name(source_dir):
+            return jsonify({"ok": False, "error": "非法 source_dir"}), 400
+        source_path = os.path.join(common.OUT_DIR, source_dir, "drawing_source.json")
+        if not os.path.isdir(os.path.dirname(source_path)):
+            return jsonify({"ok": False, "error": "source_dir 不存在"}), 400
     model_id = doc.get("model_id")
     views = doc.get("views")
     if not model_id or not isinstance(model_id, str):
@@ -99,15 +125,37 @@ def api_save_drawing_template():
     doc["template_kind"] = "frontend-instance"
     doc["template_identity"] = th.template_identity(model_id)
     doc.setdefault("schema_version", "1.0")
+    # 标注落位时可在图框外拖动;保存前把尺寸线拉回图框,避免复用到别的型号后
+    # 一打开就看到标注飞在纸外。
+    placements = {
+        v["id"]: {"x": v.get("x") or 0, "y": v.get("y") or 0,
+                  "scale": float(v.get("scale") or 1.0),
+                  "segs": v.get("edges") or [],
+                  "hidden": v.get("hidden_edges") or []}
+        for v in doc.get("views", []) if v.get("id")
+    }
+    frame = frame_rect(doc.get("sheet") or {}, INNER_MARGIN_MM + ANNO_PAD_MM)
+    for ann in doc.get("annotations", []):
+        clamp_dim_offset(ann, placements, frame)
     os.makedirs(th.TEMPLATES_DIR, exist_ok=True)
     path = os.path.join(th.TEMPLATES_DIR, f"{model_id}.json")
+    source_synced = False
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, indent=2)
+        if source_dir:
+            # 源文件本来就不带 template_kind / template_identity,写回时去掉,
+            # 保持与重绑产出的 drawing_source.json 结构一致。
+            source_doc = {k: v for k, v in doc.items()
+                          if k not in ("template_kind", "template_identity")}
+            with open(source_path, "w", encoding="utf-8") as f:
+                json.dump(source_doc, f, ensure_ascii=False, indent=2)
+            source_synced = True
     except OSError as e:
         return jsonify({"ok": False, "error": f"写入失败: {e}"}), 500
     return jsonify({"ok": True, "template_id": model_id,
-                    "identity": doc["template_identity"], "path": path})
+                    "identity": doc["template_identity"], "path": path,
+                    "source_synced": source_synced})
 
 
 @bp.route("/api/drawing-templates", methods=["GET"])

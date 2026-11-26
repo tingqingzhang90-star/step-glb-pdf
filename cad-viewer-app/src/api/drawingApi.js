@@ -21,9 +21,12 @@ export async function fetchViewPalette(modelId, algo) {
   return res.json()
 }
 
-// 保存为模板:后端落盘 data/templates/engineering/<model_id>.json
-export async function saveDrawingTemplate(doc) {
-  const res = await fetch('/api/drawing-template', {
+// 保存为模板:后端落盘 data/templates/engineering/<model_id>.json。
+// sourceDir 非空时(从 ?source= 进入的继续标注会话)同步回写该源文件,
+// 否则刷新页面会从旧源文件重新灌回画布,覆盖刚保存的编辑。
+export async function saveDrawingTemplate(doc, sourceDir = '') {
+  const qs = sourceDir ? `?source_dir=${encodeURIComponent(sourceDir)}` : ''
+  const res = await fetch('/api/drawing-template' + qs, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(doc)

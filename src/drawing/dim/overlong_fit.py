@@ -9,6 +9,7 @@ import logging
 from typing import Any
 
 from drawing.dim import break_view, sheet_layout
+from drawing.dim.dim_bounds import clamp_dim_offset
 
 logger = logging.getLogger(__name__)
 
@@ -89,11 +90,27 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
     """
     sheet = template_doc.get("sheet") or {}
     margin = sheet_layout.INNER_MARGIN_MM
+    # annotation_rect 还会给尺寸线外扩文字余量,clamp 要多留这一圈,
+    # 否则夹到图框边的标注立刻被判越框,把整张图误触发缩放/断裂。
+    frame = sheet_layout.frame_rect(sheet, margin + sheet_layout.ANNO_PAD_MM)
+    # offset 是图纸长度,缩放视图救不回跑出图框的尺寸线;先就地约束。
+    # rebound.annotation 与 annotations 是两份浅拷贝,都要改,否则 PDF 与落盘
+    # 源文件一个在纸内一个在纸外。
+    clamped: list[str] = []
+    for ann in annotations:
+        if clamp_dim_offset(ann, placements, frame):
+            clamped.append(ann.get("id") or "")
+    for item in rebound:
+        ann = item.get("annotation")
+        if ann is not None:
+            clamp_dim_offset(ann, placements, frame)
+
     ratio_before = drawing_ratio(placements)
     overlong = sheet_layout.is_overlong(placements, annotations, sheet, margin)
     small_ratio = 0.0 < ratio_before < break_ratio
     if not overlong and not small_ratio:
-        return {"changed": False, "reason": "normal", "factor": 1.0,
+        return {"changed": bool(clamped), "reason": "offset-clamped" if clamped else "normal",
+                "clamped": clamped, "factor": 1.0,
                 "is_break": False, "ratio": round(ratio_before, 4)}
 
     factor, frame_exhausted = sheet_layout.compute_fit_factor(
@@ -126,5 +143,5 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
     logger.info("overlong_fit model=%s factor=%.3f break=%s ratio=%.4f",
                 model_code, factor, bool(idx_maps), ratio_after)
     return {"changed": True, "reason": "overlong" if overlong else "small_ratio",
-            "factor": round(factor, 4), "is_break": bool(idx_maps),
+            "clamped": clamped, "factor": round(factor, 4), "is_break": bool(idx_maps),
             "ratio": round(ratio_after, 4)}

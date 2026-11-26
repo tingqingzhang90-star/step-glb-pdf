@@ -1343,7 +1343,7 @@ const loadingSources = ref(false)
 async function loadSourceList() {
   loadingSources.value = true
   try {
-    const res = await fetch('/api/drawing-sources')
+    const res = await fetch('/api/drawing-sources', { cache: 'no-store' })
     const data = await res.json()
     if (data.ok) {
       sourceOptions.value = data.sources || []
@@ -1358,7 +1358,8 @@ async function loadSourceList() {
 async function onSourcePicked(name) {
   if (!name) return
   try {
-    const res = await fetch(`/api/drawing-sources/${encodeURIComponent(name)}`)
+    const res = await fetch(`/api/drawing-sources/${encodeURIComponent(name)}`,
+                            { cache: 'no-store' })
     const data = await res.json()
     if (!data.ok) { ElMessage.error(data.error || '读取源文件失败'); return }
     applyDocRaw(data.raw, name)
@@ -1414,14 +1415,15 @@ async function saveAsTemplate() {
     return
   }
   const doc = buildDoc()
+  const sourceDir = urlParams.get('source') || ''
   savingTemplate.value = true
   try {
-    const res = await saveDrawingTemplate(doc)
+    const res = await saveDrawingTemplate(doc, sourceDir)
     if (res.ok) {
-      ElMessage.success(`模板已保存: ${res.template_id}(系列 ${res.identity})`)
       // 看板通过 window.open 打开本编辑器:保存成功后通知它刷新覆盖度,
       // 避免用户切回去还看到旧的"未标注/待标注"状态。用 location.origin
       // 限定同源,opener 不存在(直接访问 /editor)时静默跳过。
+      // 先于弹窗发出,避免对话框未关闭时看板一直显示旧状态。
       try {
         if (window.opener && !window.opener.closed) {
           window.opener.postMessage(
@@ -1429,6 +1431,13 @@ async function saveAsTemplate() {
             window.location.origin)
         }
       } catch (_) { /* 跨域或 opener 受限时不影响保存结果 */ }
+      const detail = res.source_synced
+        ? `模板与源文件均已保存，刷新页面会保持当前效果。模板：${res.template_id}；源文件：${sourceDir}/drawing_source.json`
+        : `模板已保存。模板：${res.template_id}；系列：${res.identity}`
+      await ElMessageBox.alert(detail, '保存成功', {
+        confirmButtonText: '知道了',
+        type: 'success'
+      }).catch(() => {})
     } else {
       ElMessage.error(res.error || '保存失败')
     }
