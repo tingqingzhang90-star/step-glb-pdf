@@ -126,6 +126,21 @@ def is_overlong(placements: dict[str, dict], annotations: list[dict],
     return any_outside(placements, annotations, sheet, margin)
 
 
+def any_horizontal_outside(placements: dict[str, dict], annotations: list[dict],
+                           sheet: dict[str, Any], margin: float = INNER_MARGIN_MM) -> bool:
+    """视图或标注是否在 x 方向超出图框左右边界。"""
+    frame = frame_rect(sheet, margin)
+    for p in placements.values():
+        r = view_rect(p)
+        if r and (r[0] < frame[0] or r[2] > frame[2]):
+            return True
+    for ann in annotations:
+        r = annotation_rect(ann, placements)
+        if r and (r[0] < frame[0] or r[2] > frame[2]):
+            return True
+    return False
+
+
 def apply_scale(placements: dict[str, dict], factor: float) -> None:
     """原地缩小所有视图,绕各自内容中心补偿位置(对齐前端 zoomViewAroundCenter)。
 

@@ -2,6 +2,7 @@
 """超长视图自适应编排:触发判定 → 统一缩小 → 避让 → 断裂。
 
 只在标注模板出图链路的写盘前调用;正常型号直接 early-return,输出零改动。
+断裂只由横向超框触发,与图纸比例无关。
 """
 from __future__ import annotations
 
@@ -13,10 +14,6 @@ from drawing.dim.dim_bounds import clamp_dim_offset
 
 logger = logging.getLogger(__name__)
 
-# 图纸比例下限 = bbox.scale(mm→px) × view.scale(px→mm)。低于此值说明零件
-# 相对图纸被压得太小、细节看不清,对气缸长视图做断裂缩略。CAD 整机图常用 1:10。
-BREAK_RATIO = 0.1
-
 
 def _bbox_scale(placement: dict[str, Any]) -> float:
     """投影归一化系数 bbox.scale,兼容 placement 里的 k 字段。"""
@@ -26,8 +23,8 @@ def _bbox_scale(placement: dict[str, Any]) -> float:
 
 def drawing_ratio(placements: dict[str, dict]) -> float:
     """气缸长视图的图纸比例 = bbox.scale × view.scale;0 表示无法判定。"""
-    vid = break_view.pick_long_view(placements)
-    p = placements.get(vid) if vid else None
+    vids = break_view.pick_long_views(placements)
+    p = placements.get(vids[0]) if vids else None
     if p is None:
         return 0.0
     return _bbox_scale(p) * float(p.get("scale") or 1.0)
@@ -77,25 +74,10 @@ def _resync_rebound_segs(rebound: list[dict], idx_maps: dict[str, dict[int, int]
                     item["segs"][j] = proxy
 
 
-def adapt(placements: dict[str, dict], rebound: list[dict],
-          annotations: list[dict], template_doc: dict[str, Any],
-          break_ratio: float = BREAK_RATIO) -> dict[str, Any]:
-    """对超长/过小比例视图做自适应,原地修改 placements/rebound/annotations。
-
-    两道判据:①视图+标注超出图框 → 统一缩小 view.scale(只减不增);
-    ②图纸比例 bbox.scale × view.scale 低于 break_ratio(默认 0.1,即 1:10)
-    → 对气缸长视图做断裂缩略。正常型号直接 early-return 零改动。
-
-    Returns: 报告 {changed, reason, factor, is_break, ratio}。
-    """
-    sheet = template_doc.get("sheet") or {}
-    margin = sheet_layout.INNER_MARGIN_MM
-    # annotation_rect 还会给尺寸线外扩文字余量,clamp 要多留这一圈,
-    # 否则夹到图框边的标注立刻被判越框,把整张图误触发缩放/断裂。
-    frame = sheet_layout.frame_rect(sheet, margin + sheet_layout.ANNO_PAD_MM)
-    # offset 是图纸长度,缩放视图救不回跑出图框的尺寸线;先就地约束。
-    # rebound.annotation 与 annotations 是两份浅拷贝,都要改,否则 PDF 与落盘
-    # 源文件一个在纸内一个在纸外。
+def _clamp_dim_offsets(placements: dict[str, dict], annotations: list[dict],
+                       rebound: list[dict], frame: tuple[float, float, float, float]
+                       ) -> list[str]:
+    """两份标注副本都拉回图框内,否则 PDF 与落盘源文件一个在纸内一个在纸外。"""
     clamped: list[str] = []
     for ann in annotations:
         if clamp_dim_offset(ann, placements, frame):
@@ -104,44 +86,65 @@ def adapt(placements: dict[str, dict], rebound: list[dict],
         ann = item.get("annotation")
         if ann is not None:
             clamp_dim_offset(ann, placements, frame)
+    return clamped
 
-    ratio_before = drawing_ratio(placements)
-    overlong = sheet_layout.is_overlong(placements, annotations, sheet, margin)
-    small_ratio = 0.0 < ratio_before < break_ratio
-    if not overlong and not small_ratio:
+
+def _break_long_views(placements: dict[str, dict], rebound: list[dict],
+                      annotations: list[dict], sheet: dict[str, Any],
+                      margin: float) -> dict[str, dict[int, int]]:
+    """对所有气缸长视图按需断裂,返回旧→新下标映射。"""
+    inner = sheet_layout.frame_rect(sheet, margin)
+    target_width = (inner[2] - inner[0]) * 0.95
+    idx_maps: dict[str, dict[int, int]] = {}
+    for vid in break_view.pick_long_views(placements):
+        win = break_view.cut_window(placements[vid], target_width)
+        if not win:
+            continue
+        cs, ce, shift, ymin, ymax, _w = win
+        idx_maps[vid] = break_view.rebuild_view_edges(
+            placements[vid], cs, ce, shift, ymin, ymax)
+    if idx_maps:
+        # 先用旧 idx 同步代理边进 rebound.segs,再改 refs idx;反序会查不到映射
+        _resync_rebound_segs(rebound, idx_maps)
+        _remap_refs(annotations, idx_maps, placements)
+    return idx_maps
+
+
+def adapt(placements: dict[str, dict], rebound: list[dict],
+          annotations: list[dict], template_doc: dict[str, Any]) -> dict[str, Any]:
+    """对超出图框的视图做自适应,原地修改 placements/rebound/annotations。
+
+    断裂只由横向超框触发:先统一缩小 view.scale(只减不增),缩到下限仍
+    横向超框时才对所有气缸长视图做断裂。正常型号 early-return 零改动。
+
+    Returns: 报告 {changed, reason, clamped, factor, is_break, ratio}。
+    """
+    sheet = template_doc.get("sheet") or {}
+    margin = sheet_layout.INNER_MARGIN_MM
+    # annotation_rect 会为尺寸线外扩余量,clamp 要多留一圈避免误判越框
+    frame = sheet_layout.frame_rect(sheet, margin + sheet_layout.ANNO_PAD_MM)
+    clamped = _clamp_dim_offsets(placements, annotations, rebound, frame)
+
+    if not sheet_layout.is_overlong(placements, annotations, sheet, margin):
         return {"changed": bool(clamped), "reason": "offset-clamped" if clamped else "normal",
                 "clamped": clamped, "factor": 1.0,
-                "is_break": False, "ratio": round(ratio_before, 4)}
+                "is_break": False, "ratio": round(drawing_ratio(placements), 4)}
 
     factor, frame_exhausted = sheet_layout.compute_fit_factor(
         placements, annotations, sheet, sheet_layout.MIN_SCALE)
     sheet_layout.apply_scale(placements, factor)
 
-    # 缩小后 view.scale 变小会连带拉低图纸比例,必须重算再判是否断裂
-    ratio_after = drawing_ratio(placements)
-    need_break = frame_exhausted or (0.0 < ratio_after < break_ratio)
-
-    idx_maps: dict[str, dict[int, int]] = {}
-    if need_break:
-        vid = break_view.pick_long_view(placements)
-        if vid:
-            win = break_view.cut_window(placements[vid])
-            if win:
-                cs, ce, shift, ymin, ymax, _w = win
-                idx_maps[vid] = break_view.rebuild_view_edges(
-                    placements[vid], cs, ce, shift, ymin, ymax)
-                # 顺序关键:annotations 的 refs 与 rebound 的 ref_map 是同一批
-                # dict(共享引用)。先用旧 idx 把代理边同步进 rebound.segs,
-                # 再改 refs idx;反序会让 resync 查不到旧映射而跳过,
-                # 模板 PDF 标注就仍画在断裂前的超长位置。
-                _resync_rebound_segs(rebound, idx_maps)
-                _remap_refs(annotations, idx_maps, placements)
+    # 竖向超框继续靠缩放/避让处理,只有横向仍超框才断裂
+    need_break = frame_exhausted and sheet_layout.any_horizontal_outside(
+        placements, annotations, sheet, margin)
+    idx_maps = _break_long_views(placements, rebound, annotations, sheet, margin) \
+        if need_break else {}
 
     sheet_layout.relocate(placements, annotations, template_doc, sheet, margin)
 
-    model_code = template_doc.get("model_id", "")
+    ratio_after = drawing_ratio(placements)
     logger.info("overlong_fit model=%s factor=%.3f break=%s ratio=%.4f",
-                model_code, factor, bool(idx_maps), ratio_after)
-    return {"changed": True, "reason": "overlong" if overlong else "small_ratio",
-            "clamped": clamped, "factor": round(factor, 4), "is_break": bool(idx_maps),
+                template_doc.get("model_id", ""), factor, bool(idx_maps), ratio_after)
+    return {"changed": True, "reason": "overlong", "clamped": clamped,
+            "factor": round(factor, 4), "is_break": bool(idx_maps),
             "ratio": round(ratio_after, 4)}

@@ -24,8 +24,8 @@ def _line(x1, y1, x2, y2, mm=None):
     return seg
 
 
-def _placement(scale=0.9, width=200, x=40, y=40, k=0.3):
-    return {"x": x, "y": y, "scale": scale, "source_view": "left",
+def _placement(scale=0.9, width=200, x=40, y=40, k=0.3, source_view="left"):
+    return {"x": x, "y": y, "scale": scale, "source_view": source_view,
             "segs": [_line(0, 0, width, 60, [0, 0, 1000, 60])],
             "hidden": [], "k": k, "bbox": {"scale": k}}
 
@@ -135,16 +135,16 @@ def test_drawing_ratio_is_bbox_scale_times_view_scale():
     assert abs(of.drawing_ratio({"v": p}) - 0.1151 * 0.7) < 1e-6
 
 
-def test_small_ratio_triggers_break_without_overlong():
-    # 比例 0.1151×0.7≈0.0806 < 0.1,但视图在框内(不超框),应触发断裂缩略
+def test_small_ratio_no_break_when_not_overlong():
+    # 比例 0.1151×0.7≈0.0806 < 0.1,但视图在框内(不超框),不应因比例小而断裂
     p = _placement(scale=0.7, width=200, k=0.1151)
     placements = {"v": p}
     ann = _ann()
     rebound = _rebound(p, ann)
     report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "L900"})
-    assert report["is_break"] is True
-    assert report["reason"] == "small_ratio"
-    assert p.get("break_view") is not None
+    assert report["is_break"] is False
+    assert report["reason"] == "normal"
+    assert p.get("break_view") is None
 
 
 def test_normal_ratio_no_change_even_if_near_frame():
@@ -157,3 +157,28 @@ def test_normal_ratio_no_change_even_if_near_frame():
     report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "L100"})
     assert report["changed"] is False
     assert _fingerprint(placements) == before_fp
+
+
+def test_two_horizontal_views_break_together_with_equal_width():
+    p1 = _placement(scale=0.5, width=4000, source_view="left")
+    p2 = _placement(scale=0.5, width=3200, y=120, source_view="right")
+    placements = {"v1": p1, "v2": p2}
+    ann = _ann()
+    report = of.adapt(placements, _rebound(p1, ann), [ann],
+                      {"sheet": A3, "model_id": "TWO"})
+    assert report["is_break"] is True
+    assert p1.get("break_view") is not None
+    assert p2.get("break_view") is not None
+    r1, r2 = sl.view_rect(p1), sl.view_rect(p2)
+    assert abs((r1[2] - r1[0]) - (r2[2] - r2[0])) < 1e-3
+
+
+def test_vertical_overflow_does_not_break():
+    p = _placement(scale=1.0, width=60)
+    p["segs"] = [_line(0, 0, 60, 400, [0, 0, 60, 400])]
+    placements = {"v": p}
+    ann = _ann()
+    report = of.adapt(placements, _rebound(p, ann), [ann],
+                      {"sheet": A3, "model_id": "TALL"})
+    assert report["is_break"] is False
+    assert p.get("break_view") is None

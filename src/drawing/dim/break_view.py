@@ -9,35 +9,43 @@ from __future__ import annotations
 
 from typing import Any
 
-_CUT_RATIO = 0.32
 _BRIDGE_RATIO = 0.06
+_MAX_CUT_RATIO = 0.9
 
 Seg = dict[str, Any]
 IdxMap = dict[str, dict[int, int]]
 
 
-def pick_long_view(placements: dict[str, dict]) -> str | None:
-    """选气缸长视图:优先水平跨度最大的 left/right,否则取水平跨度最大者。"""
+def pick_long_views(placements: dict[str, dict]) -> list[str]:
+    """选所有气缸长视图:缸轴(+Z)水平投影、宽度不小于高度的视图,按宽度降序。"""
     from drawing.dim.sheet_layout import seg_bbox
+    from drawing.view_axes import axial_projection
 
-    best: tuple[int, float, str] | None = None
+    scored: list[tuple[float, str]] = []
     for vid, p in placements.items():
+        src = p.get("source_view")
+        try:
+            ap = axial_projection(src) if src else None
+        except ValueError:
+            ap = None
+        if ap is None or ap[0] != "x":
+            continue
         b = seg_bbox((p.get("segs") or []) + (p.get("hidden") or []))
         if not b:
             continue
-        w = b[2] - b[0]
-        h = b[3] - b[1]
-        if w <= 0 or w < h:
-            continue
-        side = 1 if p.get("source_view") in ("left", "right") else 0
-        score = (side, w)
-        if best is None or score > best[:2]:
-            best = (side, w, vid)
-    return best[2] if best else None
+        w, h = b[2] - b[0], b[3] - b[1]
+        if w > 0 and w >= h:
+            scored.append((w, vid))
+    return [vid for _, vid in sorted(scored, reverse=True)]
 
 
-def cut_window(placement: dict[str, dict]) -> tuple[float, float, float, float, float, float] | None:
-    """返回 (cut_start, cut_end, shift, ymin, ymax, width);None 表示视图太短不能断。"""
+def cut_window(placement: dict, target_width: float | None = None
+               ) -> tuple[float, float, float, float, float, float] | None:
+    """按需计算断裂窗口,返回 (cs, ce, shift, ymin, ymax, width)。
+
+    target_width 是图纸坐标下的目标横向宽度。只切掉超出它的部分,
+    同一 target_width 作用于所有横向视图,断后彼此横向长度一致。
+    """
     from drawing.dim.sheet_layout import seg_bbox
 
     b = seg_bbox((placement.get("segs") or []) + (placement.get("hidden") or []))
@@ -45,15 +53,24 @@ def cut_window(placement: dict[str, dict]) -> tuple[float, float, float, float, 
         return None
     xmin, ymin, xmax, ymax = b
     width = xmax - xmin
-    if width < 80:
+    if width < 80 or target_width is None:
         return None
-    cut_start = xmin + width * _CUT_RATIO
-    cut_end = xmax - width * _CUT_RATIO
+    scale = float(placement.get("scale") or 1.0)
+    if scale <= 0:
+        return None
+    excess = width * scale - target_width
+    if excess <= 0:
+        return None
     bridge = max(6.0, width * _BRIDGE_RATIO)
-    shift = (cut_end - cut_start) - bridge
+    cut_len = min(excess / scale + bridge, width * _MAX_CUT_RATIO)
+    shift = cut_len - bridge
     if shift <= 0:
         return None
-    return cut_start, cut_end, shift, ymin, ymax, width
+    center = (xmin + xmax) / 2
+    cs, ce = center - cut_len / 2, center + cut_len / 2
+    if cs <= xmin or ce >= xmax:
+        return None
+    return cs, ce, shift, ymin, ymax, width
 
 
 def _shift_seg(seg: Seg, dx: float) -> Seg:

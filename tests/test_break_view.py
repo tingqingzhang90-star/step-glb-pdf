@@ -17,29 +17,35 @@ def _long_line():
             "meta": {"mm_coords": [0, 50, 1000, 50]}}
 
 
-def test_pick_long_view_prefers_side_view():
+def test_pick_long_views_only_horizontal():
     placements = {
         "a": {"source_view": "front", "segs": [
             {"type": "line", "x1": 0, "y1": 0, "x2": 100, "y2": 100}]},
         "b": {"source_view": "left", "segs": [_long_line()]},
+        "c": {"source_view": "right", "segs": [_long_line()]},
     }
-    assert bv.pick_long_view(placements) == "b"
+    assert set(bv.pick_long_views(placements)) == {"b", "c"}
 
 
-def test_cut_window_computes_shift():
-    p = {"segs": [_long_line()], "hidden": []}
-    win = bv.cut_window(p)
+def test_cut_window_computes_shift_by_target_width():
+    p = {"segs": [_long_line()], "hidden": [], "scale": 1.0}
+    win = bv.cut_window(p, target_width=200)
     assert win is not None
     cs, ce, shift, ymin, ymax, width = win
     assert cs < ce
     assert shift == (ce - cs) - max(6.0, width * bv._BRIDGE_RATIO)
-    assert abs(cs - 400 * bv._CUT_RATIO) < 1e-6
+    assert abs((width - shift) - 200) < 1e-6
+
+
+def test_cut_window_none_when_within_target():
+    p = {"segs": [_long_line()], "hidden": [], "scale": 1.0}
+    assert bv.cut_window(p, target_width=500) is None
 
 
 def test_cut_window_none_for_short_view():
     p = {"segs": [{"type": "line", "x1": 0, "y1": 0, "x2": 50, "y2": 10}],
          "hidden": []}
-    assert bv.cut_window(p) is None
+    assert bv.cut_window(p, target_width=10) is None
 
 
 def test_split_line_into_two_segments():
