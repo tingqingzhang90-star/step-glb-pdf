@@ -210,7 +210,7 @@ def generate_all_standard_views_poly(step_path, include_hidden=False,
                                      canvas_width=400, canvas_height=300,
                                      view_names=None, parallel=True,
                                      max_workers=None, deflection=0.5,
-                                     do_fit=True):
+                                     do_fit=True, min_uniform_scale=None):
     """生成标准视图(离散 HLR + 圆弧拟合),输出结构与 generate_all_standard_views 一致。
 
     Args:
@@ -222,6 +222,7 @@ def generate_all_standard_views_poly(step_path, include_hidden=False,
         max_workers: 并行内部进程数上限;None 自动(<=9)
         deflection: PolyAlgo 三角化精度(mm),越小越精确越慢
         do_fit: 是否对离散段做圆弧拟合恢复 circle/arc 语义
+        min_uniform_scale: bbox.scale 下限,None 不限制;口径同精确 HLR 链路
 
     Returns: 与 drawing_engine.generate_all_standard_views 同构的 dict
     """
@@ -283,6 +284,7 @@ def generate_all_standard_views_poly(step_path, include_hidden=False,
     margin = 10
     avail = min(canvas_width - 2 * margin, canvas_height - 2 * margin)
     uniform_scale = avail / max_2d if max_2d > 0.01 else 1.0
+    uniform_scale = DE.clamp_uniform_scale(uniform_scale, min_uniform_scale)
 
     result_views = {}
     for v, rv in raw.items():

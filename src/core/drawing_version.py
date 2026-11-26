@@ -18,10 +18,11 @@ _DRAWING_FILES = (
     os.path.join(_SRC_DIR, "drawing", "hlr_arcfit.py"),
     os.path.join(_SRC_DIR, "batch", "batch_drawing.py"),
     os.path.join(_SRC_DIR, "drawing", "dim", "dim_rebind.py"),
-    os.path.join(_SRC_DIR, "drawing", "overlong_fit.py"),
+    os.path.join(_SRC_DIR, "drawing", "dim", "overlong_fit.py"),
 )
 
-_ENV_KEYS = ("DRAWING_ALGO", "DRAWING_POLY_DEFLECTION", "DRAWING_POLY_DO_FIT")
+_ENV_KEYS = ("DRAWING_ALGO", "DRAWING_POLY_DEFLECTION", "DRAWING_POLY_DO_FIT",
+             "DRAWING_MIN_DRAWING_RATIO")
 
 
 def signature():

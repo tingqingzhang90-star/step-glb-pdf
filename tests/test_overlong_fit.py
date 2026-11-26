@@ -75,18 +75,15 @@ def test_normal_model_unchanged_byte_for_byte():
     assert _fingerprint(placements) == before_fp
 
 
-def test_overlong_model_scales_down_only():
+def test_overlong_model_keeps_view_scale_fixed():
     p = _placement(scale=0.9, width=400)
     placements = {"v": p}
     ann = _ann()
     rebound = _rebound(p, ann)
     report = of.adapt(placements, rebound, [ann], {"sheet": A3, "model_id": "LONG"})
     assert report["changed"] is True
-    assert report["factor"] <= 1.0
-    assert p["scale"] <= 0.9
-    r = sl.view_rect(p)
-    frame = sl.frame_rect(A3)
-    assert r[2] <= frame[2] + 1e-3, f"视图仍超框: {r[2]} > {frame[2]}"
+    assert report["factor"] == 1.0
+    assert p["scale"] == 0.9, "后端不得改动模板写入的 view.scale"
 
 
 def test_extreme_overlong_uses_break_view():
@@ -182,3 +179,24 @@ def test_vertical_overflow_does_not_break():
                       {"sheet": A3, "model_id": "TALL"})
     assert report["is_break"] is False
     assert p.get("break_view") is None
+
+
+def test_view_scale_fixed_even_when_breaking_at_floor():
+    # bbox.scale 触底后仍超框→断裂;view.scale 始终等于模板值
+    p = _placement(scale=0.9, width=20000, k=0.2)
+    placements = {"v": p}
+    ann = _ann()
+    report = of.adapt(placements, _rebound(p, ann), [ann],
+                      {"sheet": A3, "model_id": "FLOOR"})
+    assert report["is_break"] is True
+    assert p["scale"] == 0.9
+    assert p["bbox"]["scale"] == 0.2
+
+
+def test_projection_floor_stops_shrinking_bbox_scale():
+    from core import drawing_engine as de
+    # 自然比例 0.08 低于下限 0.1 → 抬到 0.1;高于下限则原样保留
+    assert abs(de.clamp_uniform_scale(0.08, 0.1) - 0.1) < 1e-9
+    assert abs(de.clamp_uniform_scale(0.3, 0.1) - 0.3) < 1e-9
+    assert abs(de.clamp_uniform_scale(0.08, None) - 0.08) < 1e-9
+    assert sl.MIN_DRAWING_RATIO == 0.1

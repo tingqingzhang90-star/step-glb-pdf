@@ -35,6 +35,7 @@ from drawing import frontend_template
 from drawing.dim import dim_rebind
 from drawing.dim import dim_pdf_sheet
 from drawing.dim import overlong_fit
+from drawing.dim import sheet_layout
 from drawing.drawing_pdf import render_drawing_pdf
 
 DEFAULT_TEMPLATE = os.path.join(
@@ -237,11 +238,20 @@ def generate_one_frontend(model_code, template_doc, base_views, base_refs,
     if view_names is None:
         view_names = frontend_template.template_view_names(template_doc)
     shape_path = frontend_template.find_model_shape(out_dir, model_code)
+    # view.scale 是模板写死、前端查看时不改的固定值;图纸比例下限只能
+    # 反算到 bbox.scale 上。取最小 view.scale 得到最严格的下限。
+    view_scales = [float(v.get("scale") or 1.0) for v in template_doc["views"]]
+    min_view_scale = min(view_scales) if view_scales else 0.0
+    min_ratio = drawing_engine.read_env_float(
+        "DRAWING_MIN_DRAWING_RATIO", sheet_layout.MIN_DRAWING_RATIO)
+    min_uniform_scale = (min_ratio / min_view_scale
+                         if min_view_scale > 0 else None)
     # 只投影模板实际用到的视图(通常 1~3 个),HLR 是这里的主要耗时;
     # 3 视图进程并行实测 13s → 6.6s(spawn 开销被并行收益覆盖),
     # 每个视图独立投影、按固定顺序归位,输出与串行逐边一致
     palette = drawing_engine.generate_all_standard_views(
-        shape_path, view_names=view_names, parallel=True)
+        shape_path, view_names=view_names, parallel=True,
+        min_uniform_scale=min_uniform_scale)
     target_profile = anchor_resolver.resolve_anchors(model_code)
     ctx = dim_rebind.compensation_ctx(base_profile, target_profile)
 

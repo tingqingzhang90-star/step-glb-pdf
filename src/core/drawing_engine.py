@@ -1427,6 +1427,17 @@ def _read_env_value(key):
     return None
 
 
+def read_env_float(key, default):
+    """数值型出图配置:环境变量优先,其次 .env,最后默认值。"""
+    v = os.environ.get(key) or _read_env_value(key)
+    if v is None:
+        return default
+    try:
+        return float(v)
+    except ValueError:
+        return default
+
+
 def _resolve_drawing_algo(algo=None):
     if algo in ("algo", "poly"):
         return algo
@@ -1454,11 +1465,19 @@ def _resolve_poly_opts():
             "do_fit": flag("DRAWING_POLY_DO_FIT", True)}
 
 
+def clamp_uniform_scale(uniform_scale, min_uniform_scale=None):
+    """按图纸比例下限抬高投影系数;触底后不再为塞进画布压缩 bbox.scale。"""
+    if min_uniform_scale is None:
+        return uniform_scale
+    return max(uniform_scale, float(min_uniform_scale))
+
+
 def generate_all_standard_views(step_path, include_hidden=False,
                                 thumb_width=200, thumb_height=150,
                                 canvas_width=400, canvas_height=300,
                                 view_names=None, parallel=True,
-                                max_workers=None, algo=None):
+                                max_workers=None, algo=None,
+                                min_uniform_scale=None):
     """生成标准视图(边线数据 + SVG 缩略图,基于 HLRBRep_Algo)
 
     使用 HLRBRep_Algo 精确算法 + OutLineVCompound 只提取外轮廓边。
@@ -1481,7 +1500,10 @@ def generate_all_standard_views(step_path, include_hidden=False,
             可保留并行但收紧 max_workers,避免并发用户×worker 爆炸。
         max_workers: 并行投影的内部进程数上限;None 表示自动
             (min(9, 视图数, CPU 核数))。池内并行时给一个较小的值,
-            防止嵌套池在多用户并发时进程数失控。
+           防止嵌套池在多用户并发时进程数失控。
+        min_uniform_scale: bbox.scale 下限,None 不限制。出图编排按模板
+            固定的 view.scale 反算,保证图纸比例不低于阈值;触底后超框
+            交给断裂视图处理,不再为塞进画布继续压缩。
 
     ★ view_names 与 uniform_scale 的耦合(重要):
       本函数按"已生成视图里的最大投影尺寸"算统一缩放 uniform_scale,
@@ -1522,7 +1544,8 @@ def generate_all_standard_views(step_path, include_hidden=False,
                 canvas_width=canvas_width, canvas_height=canvas_height,
                 view_names=view_names, parallel=parallel,
                 max_workers=max_workers,
-                deflection=opts["deflection"], do_fit=opts["do_fit"])
+                deflection=opts["deflection"], do_fit=opts["do_fit"],
+                min_uniform_scale=min_uniform_scale)
         except (IndexError, RuntimeError) as exc:
             # 个别装配体的三角网格会让 HLRBRep_PolyAlgo::Update 数组越界,
             # OCC 的 Standard_OutOfRange 经 SWIG 映射成 IndexError,改用精确 HLR
@@ -1646,6 +1669,8 @@ def generate_all_standard_views(step_path, include_hidden=False,
     margin = 10
     avail = min(canvas_width - 2 * margin, canvas_height - 2 * margin)
     uniform_scale = avail / max_2d_extent if max_2d_extent > 0.01 else 1.0
+    # 下限由出图编排按模板固定的 view.scale 反算,超框交给断裂视图处理
+    uniform_scale = clamp_uniform_scale(uniform_scale, min_uniform_scale)
 
     # 第二遍: 归一化 + 分配元数据 + 生成 SVG
     result_views = {}

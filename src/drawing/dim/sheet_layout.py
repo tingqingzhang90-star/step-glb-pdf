@@ -12,6 +12,9 @@ from drawing.dim.dim_bounds import dim_line_points
 
 INNER_MARGIN_MM = 20.0
 MIN_SCALE = 0.35
+# 图纸比例 = bbox.scale × view.scale;下限在投影阶段约束 bbox.scale,
+# view.scale 来自模板、前端查看时保持不变。低于 1:10 细节看不清。
+MIN_DRAWING_RATIO = 0.1
 _ANNO_PAD_MM = 10.0
 ANNO_PAD_MM = _ANNO_PAD_MM
 _AVOID_GAP_MM = 3.0
