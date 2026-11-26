@@ -37,10 +37,10 @@ def _ensure_font():
     _FONT_READY = True
 
 
-def _measure_text_width(text):
+def _measure_text_width(text, scale=1.0):
     try:
         _ensure_font()
-        return stringWidth(text, _CN_FONT, dim_text_font_mm())
+        return stringWidth(text, _CN_FONT, dim_text_font_mm() * (scale or 1.0))
     except Exception:
         return estimate_text_width(text)
 
@@ -115,8 +115,12 @@ def _mark_half_px(seg, placement):
     return circ["r"] * placement["scale"] + 0.2 / (placement["k"] or 1.0)
 
 
-def _texts_and_final(prims, text, custom_text, label=None, label_after=None):
+def _texts_and_final(prims, text, custom_text, label=None, label_after=None,
+                     font_scale=1.0):
+    fs = font_scale or 1.0
     display_text = text
+    for t in prims.get("texts", []):
+        t["fontScale"] = fs
     if custom_text:
         display_text = custom_text
         prims["text"] = custom_text
@@ -126,7 +130,9 @@ def _texts_and_final(prims, text, custom_text, label=None, label_after=None):
     # 竖直标注的 cos(angle) 接近 0,只按 x 偏移会与数值重合。
     if label or label_after:
         texts = prims.setdefault("texts", [])
-        text_w = _measure_text_width(display_text) if display_text else 0.0
+        text_w = (_measure_text_width(display_text, fs)
+                  if display_text else 0.0)
+        gap = LABEL_GAP * fs
         # 注意:遍历快照,不能边遍历边向 texts.append,否则无限循环
         for vt in list(texts):
             vp = vt["pos"]
@@ -139,13 +145,15 @@ def _texts_and_final(prims, text, custom_text, label=None, label_after=None):
             else:
                 start_offset, end_offset = -text_w / 2, text_w / 2
             if label:
-                texts.append({"pos": (vp[0] + ux * (start_offset - LABEL_GAP),
-                                      vp[1] + uy * (start_offset - LABEL_GAP)),
-                              "text": label, "angle": va, "anchor": "end"})
+                texts.append({"pos": (vp[0] + ux * (start_offset - gap),
+                                      vp[1] + uy * (start_offset - gap)),
+                              "text": label, "angle": va, "anchor": "end",
+                              "fontScale": fs})
             if label_after:
-                texts.append({"pos": (vp[0] + ux * (end_offset + LABEL_GAP),
-                                      vp[1] + uy * (end_offset + LABEL_GAP)),
-                              "text": label_after, "angle": va, "anchor": "start"})
+                texts.append({"pos": (vp[0] + ux * (end_offset + gap),
+                                      vp[1] + uy * (end_offset + gap)),
+                              "text": label_after, "angle": va, "anchor": "start",
+                              "fontScale": fs})
     return prims
 
 
@@ -271,7 +279,8 @@ def build_dim_primitives(ann, segs, views):
         return None
     if prims is None:
         return None
-    return _texts_and_final(prims, prims.get("text"), custom, label, label_after)
+    return _texts_and_final(prims, prims.get("text"), custom, label, label_after,
+                            float(ann.get("fontScale") or 1.0))
 
 
 def _linear_single(ann, segs, views):

@@ -327,9 +327,9 @@ def _draw_primitives(c, prims, color, mapper):
             c.line(*mapper.pt(x + r * sa, y - r * ca),
                    *mapper.pt(x - r * sa, y + r * ca))
     from drawing.dim.dim_render import _CN_FONT
-    # 字号 10.5pt ≈ GB 5号字(3.7mm),不随图纸缩放
-    c.setFont(_CN_FONT, _FS_TEXT_MM)
     for t in prims.get("texts", []):
+        fs = _FS_TEXT_MM * float(t.get("fontScale") or 1.0)
+        c.setFont(_CN_FONT, fs)
         x, y = mapper.pt(*t["pos"])
         angle_deg = math.degrees(t.get("angle") or 0.0)
         anchor = t.get("anchor", "middle")

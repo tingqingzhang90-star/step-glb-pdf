@@ -881,7 +881,7 @@ export function createDimensionCore(deps, ctx) {
   // canvas measureText 与 SVG 同字体同字号,比按字符数估宽(len*7)准确
   // (自定义全文含中文/数字混排时估宽偏差可达 30%+,下划线长度会失真)
   let _textMeasureCtx = null
-  function measureTextWidth(text) {
+  function measureTextWidth(text, scale = 1) {
     const t = String(text || '')
     try {
       if (!_textMeasureCtx) {
@@ -889,12 +889,12 @@ export function createDimensionCore(deps, ctx) {
       }
       // SVG 文字渲染字号 = font_px 折成 mm 用户单位(见 useStyleConfig),
       // 这里必须同字号测量,否则量出的字宽被放大 ~3.8 倍、搁置线比文字长一大截
-      const fontPx = config.dim.text.font_px * (config._px_to_mm_at_96dpi || 1)
+      const fontPx = config.dim.text.font_px * (config._px_to_mm_at_96dpi || 1) * (scale || 1)
       _textMeasureCtx.font = `${fontPx}px 'Microsoft YaHei', sans-serif`
       const w = _textMeasureCtx.measureText(t).width
       if (w > 0) return w
     } catch (e) { /* 无 DOM 环境退回估宽 */ }
-    return estimateTextWidth(t)
+    return estimateTextWidth(t) * (scale || 1)
   }
 
   // 图纸坐标 ↔ 视图局部坐标(局部坐标随视图拖动/缩放平移,引线直径的
@@ -1423,14 +1423,15 @@ export function createDimensionCore(deps, ctx) {
       const ta = geometry.textAngle || 0
       const ux = Math.cos(ta)
       const uy = Math.sin(ta)
-      const textW = measureTextWidth(geometry.text)
+      const fs = dim.fontScale || 1
+      const textW = measureTextWidth(geometry.text, fs)
       const isDiameter = dim.type === 'diameter'
       const startOffset = isDiameter ? 0 : -textW / 2
       const endOffset = isDiameter ? textW : textW / 2
       // 间距随字号成比例(= font_px * PX2MM * label_gap_factor,单位mm),
       // 与后端 dim_label_gap_mm() 公式完全一致
       const labelGapFactor = config.dim.text.label_gap_factor ?? 0.55
-      const LABEL_GAP = config.dim.text.font_px * config._px_to_mm_at_96dpi * labelGapFactor
+      const LABEL_GAP = config.dim.text.font_px * config._px_to_mm_at_96dpi * labelGapFactor * fs
       if (dim.label) {
         geometry.labelText = dim.label
         geometry.labelPos = {
@@ -1449,7 +1450,7 @@ export function createDimensionCore(deps, ctx) {
       }
     }
 
-    return geometry ? { ...geometry, id: dim.id, color: dim.color || '#303133', arrowMode: dim.arrowMode || 'auto', offset: dim.offset } : null
+    return geometry ? { ...geometry, id: dim.id, color: dim.color || '#303133', arrowMode: dim.arrowMode || 'auto', offset: dim.offset, fontScale: dim.fontScale || 1 } : null
   }
 
   // ===== 拖拽 =====

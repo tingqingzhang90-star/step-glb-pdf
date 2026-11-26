@@ -571,7 +571,7 @@
 
             <!-- 已放置标注 -->
             <g class="dimensions-layer">
-              <g v-for="dim in renderedDimensions" :key="dim.id" :class="['dimension-group', { 'dimension-selected': selectedDimId === dim.id, 'dimension-hovered': dimHoveredId === String(dim.id) }]" :data-dim-id="dim.id" :style="{ '--dimension-color': dim.color }" @mousedown.stop="onDimMouseDown($event, dim)" @click.stop="onDimClick(dim)" @contextmenu.prevent.stop="openDimContextMenu($event, dim)">
+              <g v-for="dim in renderedDimensions" :key="dim.id" :class="['dimension-group', { 'dimension-selected': selectedDimId === dim.id, 'dimension-hovered': dimHoveredId === String(dim.id) }]" :data-dim-id="dim.id" :style="{ '--dimension-color': dim.color, '--dim-text-size': dimFontSize(dim) }" @mousedown.stop="onDimMouseDown($event, dim)" @click.stop="onDimClick(dim)" @contextmenu.prevent.stop="openDimContextMenu($event, dim)">
                 <!-- 线性标注 -->
                 <template v-if="dim.type === 'linear'">
                   <g v-for="(cm, ci) in dim.centerMarks || []" :key="'cm' + ci" class="dim-center-mark" :transform="dim.centerMarkAngle != null ? `translate(${cm.x}, ${cm.y}) rotate(${dim.centerMarkAngle * 180 / Math.PI})` : `translate(${cm.x}, ${cm.y})`">
@@ -970,7 +970,13 @@ useTouchCanvas({ areaRef: sheetAreaRef, sheetZoom, sheetPan })
 // 注入前后端共享样式(标注字号/线宽等 CSS 变量)到 :root。
 // 必须在此处调用:.dim-text 等字号取自这些变量,缺失时回退 9px(=9mm),
 // 与图纸设定字号不符;导出内联样式也以 :root 上的值为准
-useStyleConfig().applyToRoot()
+const _styleConfig = useStyleConfig()
+_styleConfig.applyToRoot()
+// 标注基准字号(mm 用户单位),逐标注 fontScale 在此基础上缩放
+const _dimBaseFontPx = _styleConfig.config.dim.text.font_px * (_styleConfig.config._px_to_mm_at_96dpi || 1)
+function dimFontSize(dim) {
+  return `${(_dimBaseFontPx * (dim.fontScale || 1)).toFixed(3)}px`
+}
 
 const sheetSizeOptions = ['A4', 'A3', 'A2', 'A1', 'A0']
 function onSheetSizeChange(name) {

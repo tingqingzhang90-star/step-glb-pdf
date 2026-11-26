@@ -18,18 +18,26 @@ def test_drawing_ratio_is_k_times_s():
     assert abs(drawing_ratio({"k": 0.2, "scale": 0.5}) - 0.1) < 1e-9
 
 
-def test_linear_offset_scaled_by_ratio():
+def test_linear_offset_and_font_scaled_by_ratio():
     ann = {"type": "linear", "mode": "single", "offset": 20.0}
     base = _view(0.15, 0.7)   # r0 = 0.105
     target = _view(0.12, 0.7)  # r1 = 0.084, ratio = 0.8
     assert scale_annotation_offset(ann, base, target) is True
     assert abs(ann["offset"] - 16.0) < 1e-9
+    assert abs(ann["fontScale"] - 0.8) < 1e-9
+
+
+def test_font_scale_accumulates_across_rebinds():
+    ann = {"type": "linear", "offset": 20.0, "fontScale": 1.2}
+    scale_annotation_offset(ann, _view(0.15, 0.7), _view(0.12, 0.7))
+    assert abs(ann["fontScale"] - 1.2 * 0.8) < 1e-9
 
 
 def test_negative_offset_keeps_sign():
     ann = {"type": "linear", "mode": "parallel", "offset": -15.0}
     scale_annotation_offset(ann, _view(0.15, 0.7), _view(0.12, 0.7))
     assert abs(ann["offset"] - (-12.0)) < 1e-9
+    assert abs(ann["fontScale"] - 0.8) < 1e-9
 
 
 def test_diameter_and_no_offset_untouched():

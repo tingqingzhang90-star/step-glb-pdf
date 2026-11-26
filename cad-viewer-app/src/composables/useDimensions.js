@@ -185,6 +185,8 @@ export function useDimensions({ placedViews, selectedViewId, coords, getMotorEnv
     for (const dim of dimensions.value) {
       if (dim.type === 'linear' && typeof dim.offset === 'number') {
         dim.offset *= ratio
+        // 字号随同一比例缩放,保持文字相对零件的大小不变
+        dim.fontScale = (dim.fontScale || 1) * ratio
       }
     }
   }
