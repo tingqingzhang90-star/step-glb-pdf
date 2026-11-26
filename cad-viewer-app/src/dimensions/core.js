@@ -917,7 +917,32 @@ export function createDimensionCore(deps, ctx) {
     return dim.textLeftLocal ? localToSheet(ref.view, dim.textLeft) : { ...dim.textLeft }
   }
 
-  function buildDiameterLeaderGeometry(edgeRef, textLeft, leaderAngle = -Math.PI / 4, customText = '', maxLenSheet) {
+  /** 引线搁置线的文字尺寸:数值 + 前后伴随文字总宽。
+   *  伴随文字追加后搁置线要像正常文字一样被撑开,否则 "12-ø13.5" 的 "12-" 落在横线外。 */
+  function leaderTextMetrics(customText, label, labelAfter, mmVal = 0) {
+    const text = diameterDisplayText(customText, mmVal)
+    const labelW = label ? measureTextWidth(label) : 0
+    const afterW = labelAfter ? measureTextWidth(labelAfter) : 0
+    const valueW = measureTextWidth(text)
+    return { text, labelW, afterW, valueW,
+      totalW: labelW + valueW + afterW + 4, leftPad: labelW }
+  }
+
+  /** 折点取文字线的哪一端:圆在文字左边则取左端(搁置线向右铺开),
+   *  圆在文字右边则取右端(向左铺开)。这样文字摆到圆哪一侧,搁置线都朝另一侧展开。 */
+  function leaderBendFromLeft(cx, textX, metrics) {
+    const textCenterX = textX - metrics.leftPad + metrics.totalW / 2
+    return cx < textCenterX
+  }
+
+  /** 折点 x 坐标(与 buildDiameterLeaderGeometry / clamp 同一判据) */
+  function leaderBendX(cx, textLeft, metrics) {
+    return leaderBendFromLeft(cx, textLeft.x, metrics)
+      ? textLeft.x - metrics.leftPad
+      : textLeft.x + metrics.totalW - metrics.leftPad
+  }
+
+  function buildDiameterLeaderGeometry(edgeRef, textLeft, leaderAngle = -Math.PI / 4, customText = '', maxLenSheet, label = '', labelAfter = '') {
     if (!edgeRef) return null
     const { seg, view } = edgeRef
     const circ = toCircle(seg)
@@ -930,23 +955,28 @@ export function createDimensionCore(deps, ctx) {
     // 文字支持自定义全文(如 "12x ø13.5 贯穿"):前缀计数 + 直径值 + 后缀说明,
     // 下划线(水平搁置线)长度必须按全文估算,否则线比文字短
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = diameterDisplayText(customText, mmVal)
-    const textW = measureTextWidth(text) + 4   // 小余量,搁置线略长于文字
+    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
+    const text = metrics.text
+    const textW = metrics.totalW   // 数值+伴随文字+小余量,搁置线覆盖整段文字
 
     // 引线长度限位:文字放得太远时把整个标注拉近圆(预览/拖拽/渲染统一生效)。
     // maxLenSheet 由交互时机传入(屏幕语义);渲染路径不传,用固定兜底。
-    textLeft = clampDiameterLeaderTextLeft(edgeRef, textLeft, customText, maxLenSheet)
+    textLeft = clampDiameterLeaderTextLeft(edgeRef, textLeft, customText, maxLenSheet, label, labelAfter)
 
     // 文字左端(用户拖拽/鼠标位置),水平向右延伸
     const textX = textLeft.x
     const textY = textLeft.y
 
-    // 水平线: 文字下方,长度≈文字宽+小余量(与文字长度基本一致)
-    const textLineStart = { x: textX, y: textY + LEADER_TEXT_GAP }
-    const textLineEnd = { x: textX + textW, y: textY + LEADER_TEXT_GAP }
+    // 水平线: 文字下方,覆盖 "伴随文字+数值+伴随文字" 整段。
+    // label 以 end 锚点贴在数值左端,故线左端左移 label 宽;右端到总宽终点。
+    const textLineStart = { x: textX - metrics.leftPad, y: textY + LEADER_TEXT_GAP }
+    const textLineEnd = { x: textX + textW - metrics.leftPad, y: textY + LEADER_TEXT_GAP }
 
-    // 肩部终点(折点): 从这里沿 leaderAngle 方向向圆引线
-    const bendPt = { x: textLineEnd.x, y: textLineEnd.y }
+    // 肩部终点(折点): 圆在文字左侧取文字线左端(搁置线向右展开),反之取右端
+    const bendPt = {
+      x: leaderBendFromLeft(cx, textX, metrics) ? textLineStart.x : textLineEnd.x,
+      y: textLineStart.y
+    }
 
     // 限位后重算瞄准角(折点→圆心),保证引线方向与新折点吻合(射线必与圆相交)
     leaderAngle = Math.atan2(cy - bendPt.y, cx - bendPt.x)
@@ -999,7 +1029,7 @@ export function createDimensionCore(deps, ctx) {
    *  引线段沿该方向作射线必与圆相交(穿过圆心),预览/放置/拖拽都不会落空。
    *  之前用"鼠标→圆心"近似,折点偏离鼠标几十 px,小孔下射线与圆无交点
    *  (buildDiameterLeaderGeometry disc<0 返回 null)→ 无预览、点击放不下。 */
-  function diameterLeaderAim(edgeRef, textLeft, customText = '') {
+  function diameterLeaderAim(edgeRef, textLeft, customText = '', label = '', labelAfter = '') {
     if (!edgeRef || !textLeft) return null
     const { seg, view } = edgeRef
     const circ = toCircle(seg)
@@ -1007,8 +1037,9 @@ export function createDimensionCore(deps, ctx) {
     const cx = view.x + circ.cx * getViewDisplayScale(view)
     const cy = view.y + circ.cy * getViewDisplayScale(view)
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = diameterDisplayText(customText, mmVal)
-    const bendX = textLeft.x + measureTextWidth(text) + 4
+    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
+    // 折点与 buildDiameterLeaderGeometry 同一判据(圆在文字左/右决定取哪一端)
+    const bendX = leaderBendX(cx, textLeft, metrics)
     const bendY = textLeft.y + LEADER_TEXT_GAP
     return Math.atan2(cy - bendY, cx - bendX)
   }
@@ -1031,7 +1062,7 @@ export function createDimensionCore(deps, ctx) {
    *  沿"折点→圆心"方向把整个标注(文字+折点)拉近圆。返回 clamp 后的
    *  textLeft(图纸坐标);在限位内原样返回。预览/放置/拖拽传 maxLenSheet
    *  (屏幕语义),渲染走默认固定上限。 */
-  function clampDiameterLeaderTextLeft(edgeRef, textLeft, customText = '', maxLenSheet) {
+  function clampDiameterLeaderTextLeft(edgeRef, textLeft, customText = '', maxLenSheet, label = '', labelAfter = '') {
     if (!edgeRef || !textLeft) return textLeft
     const { seg, view } = edgeRef
     const circ = toCircle(seg)
@@ -1040,9 +1071,10 @@ export function createDimensionCore(deps, ctx) {
     const cy = view.y + circ.cy * getViewDisplayScale(view)
     const r = circ.r * getViewDisplayScale(view)
     const mmVal = circ.meta && circ.meta.radius ? circ.meta.radius * 2 : (circ.r * 2) / getViewMmScale(view)
-    const text = diameterDisplayText(customText, mmVal)
-    const w = measureTextWidth(text) + 4
-    const dx = textLeft.x + w - cx
+    const metrics = leaderTextMetrics(customText, label, labelAfter, mmVal)
+    const bendX = leaderBendX(cx, textLeft, metrics)
+    const w = bendX - textLeft.x   // textLeft 到折点的有符号距离
+    const dx = bendX - cx
     const dy = textLeft.y + LEADER_TEXT_GAP - cy
     const dist = Math.hypot(dx, dy)
     const maxDist = r + (maxLenSheet ?? LEADER_MAX_LENGTH)
@@ -1060,7 +1092,7 @@ export function createDimensionCore(deps, ctx) {
     const tl = diameterTextLeftSheet(dim)
     if (!tl) return null
     const ref = diameterRefOf(dim)
-    return ref ? clampDiameterLeaderTextLeft(ref, tl, dim.customText || '', maxLenSheet) : tl
+    return ref ? clampDiameterLeaderTextLeft(ref, tl, dim.customText || '', maxLenSheet, dim.label, dim.labelAfter) : tl
   }
 
   function buildDiameterLeaderPreview(edgeRef, mousePos) {
@@ -1340,9 +1372,9 @@ export function createDimensionCore(deps, ctx) {
           // textLeftLocal:局部坐标(新版);缺省视为旧数据的图纸绝对坐标。
           // 视图缩放后折点→圆心的角度会变,按换算后的折点重算瞄准角
           const tl = dim.textLeftLocal ? localToSheet(ref.view, dim.textLeft) : dim.textLeft
-          const aim = diameterLeaderAim(ref, tl, dim.customText || '')
+          const aim = diameterLeaderAim(ref, tl, dim.customText || '', dim.label, dim.labelAfter)
           geometry = buildDiameterLeaderGeometry(ref, tl, aim ?? dim.leaderAngle,
-            dim.customText || '')
+            dim.customText || '', undefined, dim.label, dim.labelAfter)
         } else {
           geometry = buildDiameterGeometry(ref, dim.leaderAngle, dim.leaderLength,
             dim.textSlide || 0, dim.customText || '')
@@ -1460,10 +1492,10 @@ export function createDimensionCore(deps, ctx) {
         // 限位:拖得太远时把文字拉近圆(数据也收敛到限位内,显示与数据一致)。
         // 交互时机用屏幕语义上限,与预览/放置一致
         const tlSheet = clampDiameterLeaderTextLeft(ref, { x: s0.x + dx, y: s0.y + dy },
-          dim.customText || '', leaderMaxLenSheet())
+          dim.customText || '', leaderMaxLenSheet(), dim.label, dim.labelAfter)
         dim.textLeft = sheetToLocal(ref.view, tlSheet)
         dim.textLeftLocal = true
-        const aim = diameterLeaderAim(ref, tlSheet, dim.customText || '')
+        const aim = diameterLeaderAim(ref, tlSheet, dim.customText || '', dim.label, dim.labelAfter)
         if (aim != null) dim.leaderAngle = aim
       } else {
         const center = getSheetPoint(ref.view, circ.cx, circ.cy)

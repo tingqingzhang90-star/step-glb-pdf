@@ -643,31 +643,46 @@ def _diameter_leader(ann, seg, view):
     # 画布已 scale(mm,mm),setFont(font_mm) 的字号数值以 mm 计,stringWidth
     # 返回值 = em宽×字号,数值上就是图纸单位宽,不能再乘 pt→mm 系数
     # (否则测宽只有实际值的 1/2.83,搁置线比文字短一大截)。
-    # 余量与前端 buildDiameterLeaderGeometry 的 measureTextWidth(text)+4 同为
-    # 固定 +4 图纸单位,保证两端搁置线等长。
-    text_w = _measure_text_width(text) + 4.0
+    # 余量与前端 buildDiameterLeaderGeometry 的 totalW 同为固定 +4 图纸单位。
+    # 伴随文字(前置 label/后置 labelAfter)也要被搁置线覆盖:前端 label 用 end
+    # 锚点贴在数值左端、labelAfter 用 start 锚点贴在数值右端,故左端左移 label
+    # 宽、总长按三段文字宽度之和。
+    label = ann.get("label") or ""
+    label_after = ann.get("labelAfter") or ""
+    label_w = _measure_text_width(label) if label else 0.0
+    after_w = _measure_text_width(label_after) if label_after else 0.0
+    value_w = _measure_text_width(text)
+    text_w = label_w + value_w + after_w + 4.0
+    left_pad = label_w
     # 文字与水平搁置线的间距由 cad_viewer_style.json 的 dim.diameter.text_gap_px 配置
     # (与前端 core.js LEADER_TEXT_GAP 共用同一份 json)
     text_gap = DIAMETER_TEXT_GAP
 
-    # 引线长度限位(与前端 clampDiameterLeaderTextLeft 同式):折点(文字线
-    # 右端)距圆心超过 r + LEADER_MAX_LENGTH 时把整个文字拉近圆。重绑到
-    # 几何差异较大的型号后不做限位的话,PDF 引线会比编辑器显示的长一截。
+    # 折点取哪一端:圆在文字左边取文字线左端(搁置线向右铺开),反之取右端。
+    # 与前端 leaderBendFromLeft 同一判据,保证文字摆到圆哪侧搁置线都朝另一侧展开。
+    text_center_x = text_x - left_pad + text_w / 2
+    bend_from_left = cx < text_center_x
+
+    # 引线长度限位(与前端 clampDiameterLeaderTextLeft 同式):折点距圆心
+    # 超过 r + LEADER_MAX_LENGTH 时把整个文字拉近圆。
     leader_max_len = 120.0      # 前端 core.js LEADER_MAX_LENGTH
-    dx_c = text_x + text_w - cx
+    bend_x = (text_x - left_pad) if bend_from_left else (text_x + text_w - left_pad)
+    w = bend_x - text_x         # text_x 到折点的有符号距离
+    dx_c = bend_x - cx
     dy_c = text_y + text_gap - cy
     dist_c = math.hypot(dx_c, dy_c)
     max_dist = r + leader_max_len
     if dist_c > max_dist and dist_c > 1e-6:
         k = max_dist / dist_c
-        text_x = cx + dx_c * k - text_w
+        text_x = cx + dx_c * k - w
         text_y = cy + dy_c * k - text_gap
 
-    text_line_start = (text_x, text_y + text_gap)
-    text_line_end = (text_x + text_w, text_y + text_gap)
+    text_line_start = (text_x - left_pad, text_y + text_gap)
+    text_line_end = (text_x + text_w - left_pad, text_y + text_gap)
 
-    # 折点 = 水平线右端
-    bend_pt = text_line_end
+    # 折点 = 按圆与文字相对位置选的一端(限位后重新计算)
+    bend_from_left = cx < text_x - left_pad + text_w / 2
+    bend_pt = text_line_start if bend_from_left else text_line_end
 
     # 与前端 buildDiameterLeaderGeometry 一致:瞄准角按"折点→圆心"重算,
     # 保存的 leaderAngle 只在缺 textLeft 时作回退(拖动文字后保存值会过时)
