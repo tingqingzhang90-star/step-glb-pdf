@@ -310,6 +310,53 @@ def api_build_info(model_code):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+def drawing_status(model_code: str) -> dict:
+    """工程图产物状态判定(纯函数,便于测试)。
+
+    装配体 build 成功后由回调异步提交 autogen-drawing,前端立即显示结果时
+    出图可能仍在排队/运行。以产物文件是否落盘判定 ready,并给出未就绪原因:
+      - pending:      文件未生成且该系列有模板(任务可能仍在跑)
+      - no_template:  该系列无模板,不会被出图
+      - pending_shape:模型目录/STEP 未就绪
+    """
+    model_dir = None
+    for cand in rb.model_code_candidates(model_code):
+        d = os.path.join(common.OUT_DIR, cand)
+        if os.path.isdir(d):
+            model_dir = d
+            break
+    source_file = bool(model_dir and os.path.isfile(
+        os.path.join(model_dir, "drawing_source.json")))
+    pdf_file = bool(model_dir and os.path.isfile(
+        os.path.join(model_dir, "drawing.pdf")))
+
+    reason = None
+    if not source_file:
+        from web import autogen_drawing
+        template_id, _ = autogen_drawing.find_template(model_code)
+        if not template_id:
+            reason = "no_template"
+        elif not (model_dir and (
+                os.path.isfile(os.path.join(model_dir, "assembly.step")) or
+                os.path.isfile(os.path.join(model_dir, "assembly.brep")))):
+            reason = "pending_shape"
+        else:
+            reason = "pending"
+    return {
+        "ok": True,
+        "model_code": model_code,
+        "source_available": source_file,
+        "pdf_available": pdf_file,
+        "ready": source_file and pdf_file,
+        "reason": reason,
+    }
+
+
+@bp.route("/api/drawing-status/<model_code>")
+def api_drawing_status(model_code):
+    return jsonify(drawing_status(model_code))
+
+
 @bp.route("/api/resources/<model_code>")
 def api_resources(model_code):
     """查询某型号已生成的资源,供前端"同型号复用"命中判断(只读,不触发构建)

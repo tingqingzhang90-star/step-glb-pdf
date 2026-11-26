@@ -73,6 +73,10 @@
   .dl-row a:hover{border-color:var(--accent);background:#1e2a3a}
   .dl-row a.view-link{color:var(--accent2);border-color:var(--accent2)}
   .dl-row a.view-link:hover{background:#0f2a1a}
+  .drawing-status{margin:-4px 0 14px}
+  .drawing-status a.view-link{display:inline-block;padding:8px 16px;background:var(--panel2);
+            border:1px solid var(--accent2);border-radius:7px;color:var(--accent2);text-decoration:none;font-size:13px}
+  .drawing-pending{font-size:12px;color:var(--txt2)}
   .err-msg{background:#3b1219;border:1px solid var(--err);color:#fecaca;
            padding:12px;border-radius:8px;font-size:13px;margin-top:12px;white-space:pre-wrap}
   .ok-msg{background:#0f2a1a;border:1px solid var(--ok);color:#bbf7d0;
@@ -224,6 +228,7 @@ function updateCode(){
 }
 
 let POLL_TIMER = null;
+let DRAWING_TIMER = null;
 const STATUS_TEXT = {pending:'排队',running:'运行中',done:'完成',error:'失败'};
 
 function escapeHtml(s){
@@ -232,6 +237,7 @@ function escapeHtml(s){
 
 function finishBuild(){
   clearTimeout(POLL_TIMER);
+  clearTimeout(DRAWING_TIMER);
   const btn = document.getElementById('buildBtn');
   btn.disabled = false; btn.classList.remove('building');
   btn.innerHTML = '生成装配体';
@@ -281,8 +287,9 @@ function pollTask(taskId){
       }
       const t = d.task;
       if(t.status==='done'){
+        finishBuild();
         renderResult(t.result);
-        loadFiles(); loadTasks(); finishBuild(); return;
+        loadFiles(); loadTasks(); return;
       }
       if(t.status==='error'){
         area.innerHTML = `<div class="err-msg">生成失败:\n${t.error||'未知错误'}</div>`;
@@ -325,11 +332,6 @@ function renderResult(r){
     const productName = encodeURIComponent(r.model_code || '装配体');
     viewLinks.push(`<a class="view-link" href="/viewer?modelUrl=${modelUrl}&productName=${productName}" target="_blank">👁 查看模型</a>`);
   }
-  // 工程图按钮(新标签页打开 cad 工程图编辑器,直接加载该型号源文件)
-  if(r.step_file){
-    const mc = encodeURIComponent(r.model_code || '');
-    viewLinks.push(`<a class="view-link" href="/editor?model=${mc}&source=${mc}" target="_blank">📐 工程图</a>`);
-  }
   document.getElementById('resultArea').innerHTML = `
     <div class="ok-msg">✓ 生成完成: <b>${r.model_code}</b> · 系列 ${r.series} · 电机 ${r.motor}</div>
     <div class="dl-row">${dlLinks.join('')}${viewLinks.join('')}</div>
@@ -347,7 +349,43 @@ function renderResult(r){
       <tr><th>Step 4 缸体拉伸验证</th><td>${(t.cylinder*1000)|0}ms</td></tr>
       <tr><th>Step 5 GLB 导出</th><td>${t.glb}s</td></tr>
     </table>
+    <div id="drawingStatus" class="drawing-status"></div>
   `;
+  if(r.model_code) pollDrawingStatus(r.model_code, 0);
+}
+
+const DRAWING_REASON = {
+  pending: '工程图生成中…',
+  no_template: '该系列暂无工程图模板,未生成工程图',
+  pending_shape: '模型几何未就绪,暂无法出图',
+};
+
+function renderDrawingStatus(modelCode, d){
+  const el = document.getElementById('drawingStatus');
+  if(!el) return;
+  const mc = encodeURIComponent(modelCode || '');
+  if(d.ready){
+    el.innerHTML = `<a class="view-link" href="/editor?model=${mc}&source=${mc}" target="_blank">📐 工程图</a>`;
+    return;
+  }
+  const text = DRAWING_REASON[d.reason] || '工程图未就绪';
+  el.innerHTML = `<span class="drawing-pending">${escapeHtml(text)}</span>`;
+}
+
+function pollDrawingStatus(modelCode, waitedMs){
+  (async ()=>{
+    try{
+      const r = await fetch(`/api/drawing-status/${encodeURIComponent(modelCode)}`);
+      const d = await r.json();
+      if(!d.ok) return;
+      renderDrawingStatus(modelCode, d);
+      // 无模板不会自动出图,停止轮询;其余状态最多等 60s
+      if(d.ready || d.reason === 'no_template' || waitedMs >= 60000) return;
+      DRAWING_TIMER = setTimeout(()=>pollDrawingStatus(modelCode, waitedMs + 1500), 1500);
+    }catch(e){
+      // 查询失败不破坏已显示的装配结果
+    }
+  })();
 }
 
 async function loadTasks(){
