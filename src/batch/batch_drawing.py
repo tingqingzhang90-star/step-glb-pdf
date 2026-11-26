@@ -297,7 +297,16 @@ def generate_one_frontend(model_code, template_doc, base_views, base_refs,
             base_view = template_views.get(vid)
             target_view = placements.get(vid)
             if base_view and target_view:
-                dim_rebind.scale_annotation_offset(ann, base_view, target_view)
+                # textLeftLocal 以引用边局部坐标为锚点做仿射:气缸拉长时
+                # 归一化 offset 的平移项会让孔心局部坐标额外位移,纯比例
+                # 缩放文字会漂进孔组(实测 L600 文字从孔左侧移到孔正下方)
+                base_refs_cur = item.get("refs") or item.get("group_refs") or []
+                base_seg = base_refs_cur[0].get("seg") if base_refs_cur else None
+                target_seg = r["segs"][0] if r.get("segs") else None
+                dim_rebind.scale_annotation_offset(
+                    ann, base_view, target_view,
+                    dim_rebind.local_anchor(base_seg),
+                    dim_rebind.local_anchor(target_seg))
         r["annotation"] = ann
         rebound.append(r)
 

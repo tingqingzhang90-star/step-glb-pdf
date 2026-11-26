@@ -96,3 +96,35 @@ def test_leader_text_left_absolute_scaled_by_ratio():
     scale_annotation_offset(ann, _view(0.15, 0.7), _view(0.12, 0.7))
     assert abs(ann["textLeft"]["x"] - 80.0) < 1e-9
     assert abs(ann["textLeft"]["y"] - (-40.0)) < 1e-9
+
+
+def test_leader_text_left_affine_around_anchor():
+    """以引用圆心为锚点:相对偏移按 bbox 比例缩放,并叠加锚点自身位移。
+
+    气缸拉长时边线局部坐标 = mm×k + offset(k,min),锚点不随 k 纯比例移动;
+    文字必须跟着锚点走,否则长型号会漂进孔组。
+    """
+    ann = {
+        "type": "diameter", "diameterMode": "leader",
+        "textLeft": {"x": 80.0, "y": 120.0}, "textLeftLocal": True,
+    }
+    # bbox 0.1512→0.142857 (×0.9449);锚点局部 (184.39,172.68)→(149.6,171.4)
+    base_anchor = (184.39, 172.68)
+    target_anchor = (149.6, 171.4)
+    kr = 0.142857 / 0.1512
+    scale_annotation_offset(ann, _view(0.1512, 0.7), _view(0.142857, 0.7),
+                            base_anchor, target_anchor)
+    for axis, b, a0, a1 in (("x", 80.0, base_anchor[0], target_anchor[0]),
+                             ("y", 120.0, base_anchor[1], target_anchor[1])):
+        expected = a1 + (b - a0) * kr
+        assert abs(ann["textLeft"][axis] - expected) < 1e-6, (axis, ann["textLeft"][axis])
+
+
+def test_local_anchor_returns_circle_center_in_sheet_coords():
+    from drawing.dim.dim_rebind import local_anchor
+    circle = {"type": "circle", "cx": 184.39, "cy": 172.68,
+              "meta": {"center_mm": [23.76, 355.95]}}
+    assert local_anchor(circle) == (184.39, 172.68)
+    poly = {"type": "polyline", "points": [[1, 2], [3, 4]],
+            "meta": {"curve": "circle", "center": [10.0, 20.0]}}
+    assert local_anchor(poly) == (10.0, 20.0)

@@ -52,13 +52,36 @@ def ref_view_id(item: dict) -> str | None:
     return (refs[0].get("ref") or {}).get("viewId")
 
 
-def scale_annotation_offset(ann: dict, base_view: dict,
-                            target_view: dict) -> bool:
+def local_anchor(seg):
+    """标注引用边在视图局部坐标(画布 px)下的代表点,与 textLeftLocal 同系。
+
+    _ref_point 返回的是模型 mm 真值,不能当局部锚点;这里直接取整条边的
+    局部圆心/端点中点(circle 的 cx/cy、polyline circle 的 meta.center)。
+    """
+    if not seg:
+        return None
+    meta = seg.get("meta") or {}
+    if seg.get("type") == "circle":
+        return (seg.get("cx"), seg.get("cy"))
+    if meta.get("curve") == "circle" and meta.get("center"):
+        c = meta["center"]
+        return (c[0], c[1])
+    if seg.get("type") == "line":
+        return ((seg["x1"] + seg["x2"]) / 2, (seg["y1"] + seg["y2"]) / 2)
+    pts = seg.get("points")
+    if pts and len(pts) >= 2:
+        return ((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2)
+    return None
+
+
+def scale_annotation_offset(ann: dict, base_view: dict, target_view: dict,
+                            base_anchor=None, target_anchor=None) -> bool:
     """按图纸比例变化缩放标注长度,保持标注相对零件的位置与大小不变。
 
-    图纸坐标长度(offset/leaderLength/radius/...)按 drawing_ratio 缩放;
-    textLeftLocal 存视图局部坐标,只随 bbox.scale 缩放(view.scale 是局部
-    坐标→图纸的换算,不能在局部坐标里再乘一次)。
+    图纸坐标长度(offset/leaderLength/radius/...)按 drawing_ratio 缩放。
+    textLeftLocal 的局部坐标不是单纯乘 k:边线局部坐标 = mm×k + offset(k,min),
+    offset 随型号长度变化。以引用点为锚点做仿射——相对锚点的偏移按 k 缩放,
+    再加回目标锚点,才能抵消平移项(否则长型号标注会漂进孔组)。
     """
     r0 = drawing_ratio(base_view)
     r1 = drawing_ratio(target_view)
@@ -72,17 +95,24 @@ def scale_annotation_offset(ann: dict, base_view: dict,
     text_left = ann.get("textLeft")
     if isinstance(text_left, dict):
         if ann.get("textLeftLocal"):
-            # 局部坐标只随 bbox.scale 缩放(view.scale 是局部→图纸的换算,
-            # 不在局部坐标里再乘一次)
             k0 = _bbox_scale(base_view)
             k1 = _bbox_scale(target_view)
             text_ratio = k1 / k0 if k0 > 1e-9 and k1 > 1e-9 else 1.0
+            # 有引用锚点时以它为原点做仿射,补偿归一化 offset 的平移项;
+            # 无锚点(旧调用/旧数据)退回纯比例,行为不变
+            use_anchor = (base_anchor is not None and target_anchor is not None
+                          and len(base_anchor) >= 2 and len(target_anchor) >= 2)
         else:
-            # 旧数据:存图纸绝对坐标,按 drawing_ratio 缩放
             text_ratio = ratio
-        for axis in ("x", "y"):
+            use_anchor = False
+        for i, axis in enumerate(("x", "y")):
             value = text_left.get(axis)
-            if isinstance(value, (int, float)):
+            if not isinstance(value, (int, float)):
+                continue
+            if use_anchor:
+                text_left[axis] = (target_anchor[i]
+                                   + (float(value) - base_anchor[i]) * text_ratio)
+            else:
                 text_left[axis] = float(value) * text_ratio
     # fontScale 让标注文字、箭头等所有视觉元素按同一比例缩放,与长度
     # 一起保持标注相对零件的物理位置和大小不变。所有类型都参与(含直径、
