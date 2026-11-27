@@ -153,7 +153,7 @@
         <h1>3D 模型查看器</h1>
         <p>Powered by o3dv</p>
       </div>
-      <a class="back-btn" href="/" title="返回生成面板"><i data-feather="arrow-left"></i>返回</a>
+      <a class="back-btn" id="sidebarBackBtn" href="/" title="返回生成面板"><i data-feather="arrow-left"></i>返回</a>
     </div>
     <div class="sidebar-content">
       <!-- 文件上传 -->
@@ -284,6 +284,9 @@
 <script>
   (function () {
     var p = new URLSearchParams(location.search);
+    if (p.get('embedded') === '1' || p.get('hideNav') === '1') {
+      document.documentElement.classList.add('embedded');
+    }
     if (p.get('modelUrl')) {
       var lo = document.getElementById('loadingOverlay');
       var eo = document.getElementById('emptyOverlay');
@@ -435,14 +438,30 @@
     const menuToggle = document.getElementById('menuToggle');
     const sidebar = document.getElementById('sidebar');
     const overlay = document.getElementById('sidebarOverlay');
+    const closeSidebar = () => {
+      sidebar.classList.remove('open');
+      overlay.classList.remove('active');
+    };
     menuToggle.addEventListener('click', () => {
       sidebar.classList.toggle('open');
       overlay.classList.toggle('active');
     });
-    overlay.addEventListener('click', () => {
-      sidebar.classList.remove('open');
-      overlay.classList.remove('active');
-    });
+    overlay.addEventListener('click', closeSidebar);
+
+    // 小程序内嵌模式:用返回按钮收起侧边栏,不再跳转到内部生成面板
+    if (document.documentElement.classList.contains('embedded')) {
+      const backBtn = document.getElementById('sidebarBackBtn');
+      if (backBtn) {
+        backBtn.setAttribute('href', '#');
+        backBtn.setAttribute('title', '收起侧边栏');
+        backBtn.innerHTML = '<i data-feather="arrow-left"></i>收起';
+        backBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          closeSidebar();
+        });
+        if (typeof feather !== 'undefined') feather.replace();
+      }
+    }
   }
 
   // 加载模型(本地 File 列表)
