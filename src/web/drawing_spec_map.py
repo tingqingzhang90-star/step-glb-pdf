@@ -152,6 +152,35 @@ def _put_by_label(table, label, text):
     return False
 
 
+def _sync_title_table(doc):
+    """把 title_block.fields 的日期同步进标题栏表格 cell。
+
+    PDF 渲染器只画 tables,不画 title_block.fields;标题栏表格里的日期是静态
+    占位文本,不在这里写就会被原样输出(如 2026-_-_)。图号保持不变:模板里是
+    短代码 YRJ250,写完整型号会覆盖表格内容并溢出。
+    """
+    fields = {f.get("key"): f.get("value") for f in doc.get("title_block", {}).get("fields", [])}
+    for table in doc.get("tables", []):
+        cells = table.get("cells", [])
+        labels = {str(c.get("text") or "").strip(): c for c in cells}
+        label_cell = labels.get("日期")
+        if label_cell and fields.get("date"):
+            _set_cell(table, label_cell.get("r"), (label_cell.get("c") or 0) + 1, fields["date"])
+
+
+def _clear_watermark_cells(doc):
+    """清掉模板里压在技术参数表上的公司水印文字 cell。
+
+    水印是标题栏表格 r=0,c=0 的静态文字,渲染时按表格顺序后画,会盖在先画的
+    参数表上。清空文本保留单元格边框,不影响表格结构。
+    """
+    for table in doc.get("tables", []):
+        for cell in table.get("cells", []):
+            text = str(cell.get("text") or "")
+            if "苏州意锐聚自动化设备有限公司" in text:
+                cell["text"] = ""
+
+
 def apply_spec(doc, model_id, spec, series_cfg=None):
     """原地回填 spec 到 doc,返回 doc。只写 title_block.value 与 tables.cells.text。"""
     if series_cfg is None:
@@ -170,6 +199,10 @@ def apply_spec(doc, model_id, spec, series_cfg=None):
         c_const = (series_cfg.get("cylinder") or {}).get("C")
         if c_const is not None:
             _set_title_field(doc, "d1", f"{stroke_num + int(c_const)}mm")
+
+    # ---- 标题栏表格同步 + 水印清理(不依赖参数表是否存在) ----
+    _sync_title_table(doc)
+    _clear_watermark_cells(doc)
 
     # ---- 技术参数表 ----
     table = _find_param_table(doc)

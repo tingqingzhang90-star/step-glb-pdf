@@ -154,8 +154,8 @@ def drawing_for_model(model_id: str, payload: dict | None = None) -> dict:
         with open(source_path, "w", encoding="utf-8") as f:
             f.write(json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
         pdf_path = os.path.join(model_dir, "drawing.pdf")
-        from drawing.drawing_source_render import render_drawing_source_pdf
-        render_drawing_source_pdf(doc, pdf_path)
+        from drawing.drawing_source_viewer_pdf import render_source_pdf
+        render_source_pdf(doc, pdf_path)
         return {"ok": True, "skipped": False, "reason": "generated",
                 "model_code": model_id, "source": source_path,
                 "pdf": pdf_path, "template_id": template_id}

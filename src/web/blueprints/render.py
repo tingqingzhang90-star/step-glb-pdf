@@ -22,7 +22,7 @@ from core import rebuild_assembly as rb
 from web import common
 from web.drawing_spec_map import find_drawing_source, apply_spec
 from web.blueprints import template_helpers as th
-from drawing.drawing_source_render import render_drawing_source_pdf
+from drawing.drawing_source_viewer_pdf import render_source_pdf
 from core import storage
 
 bp = Blueprint("render", __name__)
@@ -111,7 +111,7 @@ def api_render_drawing():
     out_pdf = os.path.join(model_dir, _OUT_NAME)
     t_render = time.time()
     try:
-        out_abs = render_drawing_source_pdf(doc, out_pdf)
+        out_abs = render_source_pdf(doc, out_pdf)
     except Exception as e:  # 渲染失败不污染已有源文件
         return jsonify({"ok": False, "error": f"渲染失败: {e}"}), 500
     render_elapsed = round(time.time() - t_render, 3)
