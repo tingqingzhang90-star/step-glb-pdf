@@ -88,6 +88,46 @@ def test_build_series_config_end_to_end(monkeypatch, tmp_path):
     assert config["controlled_count"] == 4
 
 
+def test_filter_motor_rows_splits_reducer_rows():
+    rows = [["电机", "减速机", "OnFeature", "OffFeature"],
+            ["5.5kw电机", "AB-182", "5.5kw<1>,AB180<1>", ""],
+            ["5.5kw电机", None, "5.5kw<1>", ""],
+            ["11kw电机", "无", "11kw<1>", ""]]
+    assert len(bc._filter_motor_rows(rows, True)) == 2
+    assert len(bc._filter_motor_rows(rows, False)) == 3  # 含表头,None 与「无」都算空
+    assert bc._filter_motor_rows(rows, False)[-1][0] == "11kw电机"
+
+
+def test_filter_motor_rows_keeps_three_column_table():
+    rows = [["电机减速机", "OnFeature", "OffFeature"],
+            ["汇川100w", "汇川100w<1>", ""]]
+    assert bc._filter_motor_rows(rows, False) == rows
+
+
+def test_build_series_config_no_reducer_reuses_base_tables(monkeypatch, tmp_path):
+    """不带减速机系列无 xlsx,复用基础系列四张表但只取空减速机电机行"""
+    lib = tmp_path / "图库项目" / "250测试直连"
+    lib.mkdir(parents=True)
+    (tmp_path / "图库项目" / "250测试直连不带减速机").mkdir()
+    _write_xlsx(lib / "电机.xlsx",
+                [["电机", "减速机", "OnFeature", "OffFeature"],
+                 ["5.5kw电机", "AB-182", "5.5kw<1>,AB180<1>", ""],
+                 ["5.5kw电机", None, "5.5kw<1>", ""]])
+    _write_xlsx(lib / "安装方式.xlsx",
+                [["安装方式", "OnFeature", "OffFeature"], ["H2(法兰)", "前盖<1>", ""]])
+    _write_xlsx(lib / "负载连接方式.xlsx",
+                [["负载连接方式", "OnFeature", "OffFeature"], ["K1(螺纹)", "螺纹头<1>", ""]])
+    _write_xlsx(lib / "缸体长度.xlsx", [["行程", "D1"], ["L100", "440"]])
+    monkeypatch.setattr(bc, "LIB_ROOT", str(tmp_path / "图库项目"))
+
+    plain = bc.build_series_config("250测试直连")
+    no_reducer = bc.build_series_config("250测试直连不带减速机")
+
+    assert list(plain["motor"]) == ["D5.5_AB182"]
+    assert list(no_reducer["motor"]) == ["D5.5"]
+    assert no_reducer["mount"]["H2"]["name"] == "H2(法兰)"
+
+
 def test_write_series_config_lands_in_configs(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "CONFIG_DIR", str(tmp_path / "configs"))
     config = {"series": "测试系列", "mount": {}, "load": {}, "motor": {}}

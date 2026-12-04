@@ -245,8 +245,7 @@ def _max_cylinder_radius(shape):
 def _load_model_parts(model_code):
     """解析型号 → (sel, config, motor, 带显隐的 parts_data)"""
     sel = rb.parse_model_code(model_code)
-    suffix = "直连" if sel["type"].upper() == "E" else "折返"
-    series_name = f"{sel['series']}{suffix}"
+    series_name = rb.resolve_series_name(sel, sel.get("motor_code"))
     config = rb.load_config(series_name)
     # 必须切换激活系列:零件查找路径随它变。不切就会去默认系列(250直连)的
     # 目录里找本系列零件,读取 STEP 直接失败。

@@ -443,12 +443,52 @@ def _read_tables(series_dir):
             "cylinder": xlsx("缸体长度.xlsx")}
 
 
+NO_REDUCER_SUFFIX = "不带减速机"
+
+
+def _base_series_name(series_name):
+    """'250直连不带减速机' → '250直连';普通系列返回 None"""
+    if series_name.endswith(NO_REDUCER_SUFFIX):
+        return series_name[:-len(NO_REDUCER_SUFFIX)]
+    return None
+
+
+def _filter_motor_rows(rows, keep_reducer):
+    """按「减速机」列是否为空筛选电机表行;三列表(无减速机列)原样返回"""
+    if not rows:
+        return rows
+    header = [str(c).strip().lower() if c else "" for c in rows[0]]
+    if "减速机" not in header:
+        return rows
+    idx = header.index("减速机")
+    out = [rows[0]]
+    for r in rows[1:]:
+        if not r or not r[0]:
+            continue
+        raw = str(r[idx]).strip() if idx < len(r) and r[idx] else ""
+        has_reducer = bool(raw) and raw != "无"
+        if has_reducer == keep_reducer:
+            out.append(r)
+    return out
+
+
 def build_series_config(series_name, parts_json=None):
-    """装配表 + 零件表 → 系列配置字典"""
-    rows = _read_tables(os.path.join(LIB_ROOT, series_name))
+    """装配表 + 零件表 → 系列配置字典
+
+    带/不带减速机共用基础系列的四张表,但电机表按减速机列拆分:
+    xxx不带减速机 只留空减速机行;基础系列若有该兄弟目录则只留非空行。
+    """
+    base = _base_series_name(series_name)
+    table_dir = os.path.join(LIB_ROOT, base or series_name)
+    rows = _read_tables(table_dir)
+    motor_rows = rows["motor"]
+    if base:
+        motor_rows = _filter_motor_rows(motor_rows, False)
+    elif os.path.isdir(os.path.join(LIB_ROOT, series_name + NO_REDUCER_SUFFIX)):
+        motor_rows = _filter_motor_rows(motor_rows, True)
     mount = build_mount_or_load(rows["mount"], "mount") if rows["mount"] else {}
     load = build_mount_or_load(rows["load"], "load") if rows["load"] else {}
-    motor = build_motor(rows["motor"]) if rows["motor"] else {}
+    motor = build_motor(motor_rows) if motor_rows else {}
     cylinder = build_cylinder(rows["cylinder"]) if rows["cylinder"] else {}
 
     controlled = collect_controlled(mount, load, motor)

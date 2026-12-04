@@ -68,8 +68,7 @@ def find_drawing_source(model_id):
 def _load_series_config(model_id):
     """由 model_id 推断系列配置(直连/折返)"""
     sel = rb.parse_model_code(model_id)
-    series_name = f"{sel['series']}直连" if sel["type"].upper() == "E" \
-        else f"{sel['series']}折返"
+    series_name = rb.resolve_series_name(sel, sel.get("motor_code"))
     try:
         return rb.load_config(series_name), series_name, sel
     except Exception:

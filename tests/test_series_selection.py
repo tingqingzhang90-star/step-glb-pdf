@@ -7,6 +7,7 @@
 运行:
     C:\\Users\\<user>\\.conda\\envs\\pdf1\\python.exe -m pytest tests/test_series_selection.py -v
 """
+import json
 import os
 import sys
 
@@ -111,6 +112,37 @@ def test_resolve_motor_legacy_template_model_against_real_config():
     config = rb.load_config("250直连")
     sel = rb.parse_model_code("250-F-H2K1-L100-D55")
     assert rb.resolve_motor(config, sel["motor"]) == "D5.5_AB182"
+
+
+def test_resolve_series_name_routes_by_motor_code(monkeypatch, tmp_path):
+    """电机编号带下划线走带减速机系列,无下划线走不带减速机系列"""
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    for name in ("250直连", "250直连不带减速机"):
+        with open(config_dir / f"{name}.json", "w", encoding="utf-8") as f:
+            json.dump({"motor": {"D5.5_AB182": {}, "D5.5": {}} if name.endswith("不带减速机")
+                       else {"D5.5_AB182": {}}}, f)
+    monkeypatch.setattr(rb, "CONFIG_DIR", str(config_dir))
+
+    sel = rb.parse_model_code("250-E-H2K1-L100-D5.5_AB182")
+    assert rb.resolve_series_name(sel, sel["motor_code"]) == "250直连"
+    sel = rb.parse_model_code("250-E-H2K1-L100-D5.5")
+    assert rb.resolve_series_name(sel, sel["motor_code"]) == "250直连不带减速机"
+    assert rb.resolve_series_name(sel, "D5.5", "250折返") == "250折返"
+
+
+def test_resolve_series_name_falls_back_for_legacy_motor(monkeypatch, tmp_path):
+    """旧编号 D55 在无减速机配置里没有精确 key,回退基础系列"""
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    with open(config_dir / "250折返.json", "w", encoding="utf-8") as f:
+        json.dump({"motor": {"D5.5_AB182": {}}}, f)
+    with open(config_dir / "250折返不带减速机.json", "w", encoding="utf-8") as f:
+        json.dump({"motor": {"D5.5": {}}}, f)
+    monkeypatch.setattr(rb, "CONFIG_DIR", str(config_dir))
+
+    sel = rb.parse_model_code("250-F-H2K1-L100-D55")
+    assert rb.resolve_series_name(sel, "D55") == "250折返"
 
 
 def test_load_model_parts_switches_active_series():

@@ -110,10 +110,12 @@ def resolve_motor(config, motor):
             return m
         if m in code_by_name and code_by_name[m] in available:
             return code_by_name[m]
+        needle = str(m or "").lower()
         for k, v in motor_cfg.items():
-            name = v.get("name") or ""
-            # 旧模板固化的 D55 / 5.5KW电机 已不在 MOTOR_CODES,新配置 name 仍带旧写法
-            if m and m in name:
+            name = str(v.get("name") or "").lower()
+            # 旧模板固化的 D55 / 5.5KW电机 已不在 MOTOR_CODES,
+            # 新表 name 大小写可能不同(5.5kw vs 5.5KW),忽略大小写再匹配
+            if needle and needle in name:
                 return k
         return None
 
@@ -473,6 +475,34 @@ def load_config(series_name):
     path = os.path.join(CONFIG_DIR, f"{series_name}.json")
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+NO_REDUCER_SUFFIX = "不带减速机"
+
+
+def resolve_series_name(sel, motor_code=None, explicit=None):
+    """按型号选系列目录名
+
+    E/F 定基础系列(250直连/250折返)。电机编号含下划线(如 D7.5_AB182)
+    走带减速机系列;无下划线(如 D7.5)优先走 xxx不带减速机,前提是该配置
+    存在且电机编号精确命中,否则回退基础系列,兼容 D55 这类旧编号。
+    显式 series 优先;配置缺失时在 build_assembly 里另有回退。
+    """
+    base = (f"{sel['series']}直连" if str(sel.get("type", "")).upper() == "E"
+            else f"{sel['series']}折返")
+    if explicit:
+        return explicit
+    code = motor_code if motor_code is not None else sel.get("motor_code")
+    if not code or "_" in str(code):
+        return base
+    no_reducer = base + NO_REDUCER_SUFFIX
+    if not os.path.isfile(paths.config_path(no_reducer)):
+        return base
+    try:
+        config = load_config(no_reducer)
+    except (OSError, ValueError):
+        return base
+    return no_reducer if str(code) in config.get("motor", {}) else base
 
 
 def resolve_visibility(config, mount, load, motor):
@@ -1214,19 +1244,13 @@ def build_assembly(model_code, motor=None, series=None):
         f"安装={sel['mount']} 负载={sel['load']} 行程={sel['stroke']} "
         f"电机={sel.get('motor_code') or '(未指定)'}")
 
-    # 确定系列目录名
-    if series:
-        series_name = series
-    elif sel['type'].upper() == 'E':
-        series_name = f"{sel['series']}直连"
-    else:
-        series_name = f"{sel['series']}折返"
+    # 确定系列目录名(按电机编号区分带/不带减速机)
+    series_name = resolve_series_name(sel, sel.get("motor_code"), series)
 
     # 显式 series 找不到配置时(如前端误传 JDG 项目名 YRJ250),
     # 回退按型号编码推导,避免旧前端包直接报 FileNotFoundError
     if not os.path.exists(paths.config_path(series_name)):
-        derived = (f"{sel['series']}直连" if sel['type'].upper() == 'E'
-                   else f"{sel['series']}折返")
+        derived = resolve_series_name(sel, sel.get("motor_code"))
         if series and derived != series_name:
             log(f"指定系列 {series_name} 无配置,回退按型号推导: {derived}")
             series_name = derived
@@ -1407,12 +1431,7 @@ def cached_build_result(model_code, motor=None, series=None):
     重建,避免把半成品或旧版本产物当缓存返回。
     """
     sel = parse_model_code(model_code)
-    if series:
-        series_name = series
-    elif sel["type"].upper() == "E":
-        series_name = f"{sel['series']}直连"
-    else:
-        series_name = f"{sel['series']}折返"
+    series_name = resolve_series_name(sel, sel.get("motor_code"), series)
     config_path = paths.config_path(series_name)
     if not os.path.isfile(config_path):
         return None
