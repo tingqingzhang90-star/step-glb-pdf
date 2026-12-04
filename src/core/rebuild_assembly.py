@@ -105,18 +105,49 @@ def resolve_motor(config, motor):
     # 名称 → 编号(仅 MOTOR_CODES 覆盖的 250 系列有效)
     code_by_name = {name: code for code, name in MOTOR_CODES.items()}
 
+    def match_by_power_brake(power, want_brake):
+        """按功率+刹车标志找新 key,不依赖 name 里的'刹车/抱闸'字面"""
+        for k, v in motor_cfg.items():
+            if (v.get("power_kw") is not None
+                    and abs(float(v["power_kw"]) - power) < 1e-6
+                    and bool(v.get("brake")) == want_brake):
+                return k
+        return None
+
+    def match_one(candidate):
+        needle = str(candidate or "").lower()
+        if not needle:
+            return None
+        candidate_brake = "刹车" in needle or "抱闸" in needle or bool(re.match(r"^d\d+b$", needle))
+        for k, v in motor_cfg.items():
+            name = str(v.get("name") or "").lower()
+            name_brake = "刹车" in name or "抱闸" in name
+            # 旧名包含匹配,但刹车标志必须一致,否则"5.5KW刹车电机"会错配到无刹车的 5.5kw电机
+            if needle in name and name_brake == candidate_brake:
+                return k
+        # 旧编号 D75B→7.5kw带刹车;D55→5.5kw;D11→11kw
+        old = re.match(r"^d(\d+)(b?)$", needle)
+        if old:
+            digits = old.group(1)
+            power = float(digits) / 10 if len(digits) < 3 else float(digits)
+            return match_by_power_brake(power, bool(old.group(2)))
+        # 旧名 7.5kw电机刹车:按功率+刹车语义匹配(新表写"带抱闸"也能命中)
+        old_name = re.match(r"^([\d.]+)\s*kw.*?(刹车|抱闸)?电机(刹车|抱闸)?", needle)
+        if old_name:
+            brake = bool(old_name.group(2) or old_name.group(3))
+            return match_by_power_brake(float(old_name.group(1)), brake)
+        return None
+
     def to_key(m):
         if m in available:
             return m
         if m in code_by_name and code_by_name[m] in available:
             return code_by_name[m]
-        needle = str(m or "").lower()
-        for k, v in motor_cfg.items():
-            name = str(v.get("name") or "").lower()
-            # 旧模板固化的 D55 / 5.5KW电机 已不在 MOTOR_CODES,
-            # 新表 name 大小写可能不同(5.5kw vs 5.5KW),忽略大小写再匹配
-            if needle and needle in name:
-                return k
+        # 旧编号(D11/D75B…)先换成旧名再匹配,两种写法都试
+        for candidate in (m, MOTOR_CODES.get(m)):
+            hit = match_one(candidate)
+            if hit:
+                return hit
         return None
 
     if not motor:

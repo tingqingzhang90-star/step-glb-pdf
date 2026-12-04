@@ -107,6 +107,21 @@ def test_resolve_motor_legacy_code_and_name_map_to_new_key():
     assert rb.resolve_motor(config, "11kw电机") == "D11_AB182"
 
 
+def test_resolve_motor_legacy_brake_name_maps_to_new_key():
+    """旧名 7.5kw电机刹车 与 D75B 都要映射到带抱闸的新 key
+
+    新表 name 写「带抱闸」而非「刹车」,字面包含匹配不到,需按功率+刹车语义命中。
+    """
+    config = {"motor": {
+        "D7.5_AB182": {"name": "7.5kw电机", "power_kw": 7.5, "brake": False},
+        "D7.5B_AB182": {"name": "7.5kw电机带抱闸", "power_kw": 7.5, "brake": True},
+        "D11_AB220": {"name": "11kw电机", "power_kw": 11, "brake": False},
+    }}
+    assert rb.resolve_motor(config, "7.5kw电机刹车") == "D7.5B_AB182"
+    assert rb.resolve_motor(config, "D75B") == "D7.5B_AB182"
+    assert rb.resolve_motor(config, "D11") == "D11_AB220"
+
+
 def test_resolve_motor_legacy_template_model_against_real_config():
     """看板「继续标注」旧模板 model_id 的电机段能解析到 250直连 新配置 key"""
     config = rb.load_config("250直连")
