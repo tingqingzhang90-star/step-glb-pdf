@@ -9,6 +9,7 @@ import glob
 import json
 import os
 import sys
+import zipfile
 
 from flask import (Blueprint, jsonify, request, send_file,
                    send_from_directory, redirect)
@@ -357,6 +358,35 @@ def api_drawing_status(model_code):
     return jsonify(drawing_status(model_code))
 
 
+BUNDLE_NAME = "bundle.zip"
+BUNDLE_SOURCES = (("drawing.pdf", ".pdf"), ("assembly.step", ".step"))
+
+
+def _model_dir(model_code):
+    """型号 → (真实目录, 目录名),候选写法逐一尝试;目录须在 OUT_DIR 内"""
+    root = os.path.realpath(common.OUT_DIR)
+    for cand in rb.model_code_candidates(model_code):
+        path = os.path.realpath(os.path.join(common.OUT_DIR, cand))
+        if path.startswith(root + os.sep) and os.path.isdir(path):
+            return path, cand
+    return None, None
+
+
+def _bundle_url(model_dir_name):
+    return f"{model_dir_name}/{BUNDLE_NAME}" if model_dir_name else None
+
+
+def _bundle_fresh(model_dir):
+    """包存在且不旧于任一源文件才算有效"""
+    zip_path = os.path.join(model_dir, BUNDLE_NAME)
+    if not os.path.isfile(zip_path):
+        return False
+    mtime = os.path.getmtime(zip_path)
+    return all(not os.path.isfile(os.path.join(model_dir, name)) or
+               os.path.getmtime(os.path.join(model_dir, name)) <= mtime
+               for name, _ in BUNDLE_SOURCES)
+
+
 @bp.route("/api/resources/<model_code>")
 def api_resources(model_code):
     """查询某型号已生成的资源,供前端"同型号复用"命中判断(只读,不触发构建)
@@ -364,19 +394,13 @@ def api_resources(model_code):
     同型号(型号前缀一致)已有产物时前端可直接取路径,跳过 OCC 构建。
     cached 要求 3D(glb+step)与工程图源都已在盘上。
     """
-    model_dir = os.path.join(common.OUT_DIR, model_code)
-
-    # 型号可能带 YRJ 品牌前缀,后端目录可能带也可能不带,候选写法逐一尝试,
-    # 命中真实目录后用其名拼资源路径(否则按带前缀目录拼的下载地址会 404)
-    real_code = model_code
-    for cand in rb.model_code_candidates(model_code):
-        if os.path.isdir(os.path.join(common.OUT_DIR, cand)):
-            real_code = cand
-            model_dir = os.path.join(common.OUT_DIR, cand)
-            break
+    resolved_dir, real_code = _model_dir(model_code)
+    if resolved_dir is None:
+        resolved_dir = os.path.join(common.OUT_DIR, model_code)
+        real_code = model_code
 
     def rel(name):
-        return f"{real_code}/{name}" if os.path.isfile(os.path.join(model_dir, name)) else None
+        return f"{real_code}/{name}" if os.path.isfile(os.path.join(resolved_dir, name)) else None
 
     glb_file = rel("assembly.glb")
     step_file = rel("assembly.step")
@@ -384,6 +408,7 @@ def api_resources(model_code):
     source_file = rel("drawing_source.json")
     pdf_file = rel("drawing.pdf")
     model_available = bool(glb_file and step_file)
+    bundle_ready = _bundle_fresh(resolved_dir)
     return jsonify({
         "ok": True,
         "model_code": model_code,
@@ -392,7 +417,56 @@ def api_resources(model_code):
         "cylinder": {"available": bool(cylinder_file), "file": cylinder_file},
         "drawing_source": {"available": bool(source_file), "file": source_file},
         "drawing": {"available": bool(pdf_file), "pdf_url": pdf_file},
+        "bundle": {
+            "available": bool(bundle_ready),
+            "url": _bundle_url(real_code) if bundle_ready else None,
+            "filename": f"{model_code}.zip",
+        },
     })
+
+
+@bp.route("/api/bundle/<model_code>", methods=["POST"])
+def api_bundle(model_code):
+    """按需打包 PDF + STEP 为 ZIP(不含 GLB);纯文件 IO,不进建模/出图链路。
+
+    幂等:bundle.zip 不旧于任一源文件时直接复用。首次生成写临时文件后原子替换,
+    避免并发请求读到半包。磁盘物理文件名不变,ZIP 内条目用型号名。
+    """
+    resolved_dir, real_code = _model_dir(model_code)
+    if resolved_dir is None:
+        return jsonify({"ok": False, "error": "型号目录不存在: %s" % model_code}), 404
+
+    missing = [name for name, _ in BUNDLE_SOURCES
+               if not os.path.isfile(os.path.join(resolved_dir, name))]
+    if missing:
+        return jsonify({"ok": False,
+                        "error": "打包源文件未齐备: %s" % "、".join(missing)}), 400
+
+    if _bundle_fresh(resolved_dir):
+        return jsonify({"ok": True, "reused": True,
+                        "filename": f"{model_code}.zip",
+                        "url": _bundle_url(real_code)})
+
+    tmp_path = os.path.join(resolved_dir, BUNDLE_NAME + ".tmp")
+    final_path = os.path.join(resolved_dir, BUNDLE_NAME)
+    with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_STORED) as zf:
+        for name, ext in BUNDLE_SOURCES:
+            zf.write(os.path.join(resolved_dir, name), f"{model_code}{ext}")
+    os.replace(tmp_path, final_path)
+
+    return jsonify({"ok": True, "reused": False,
+                    "filename": f"{model_code}.zip",
+                    "url": _bundle_url(real_code)})
+
+
+def _download_name(rel_path):
+    """下载对外名:型号(路径首段) + 原扩展名,磁盘物理文件名不变"""
+    parts = [p for p in (rel_path or "").replace("\\", "/").split("/")
+             if p not in ("", ".")]
+    if len(parts) < 2 or parts[0] == "..":
+        return None
+    ext = os.path.splitext(parts[-1])[1]
+    return f"{parts[0]}{ext}" if ext else parts[0]
 
 
 @bp.route("/download/<path:filename>")
@@ -401,6 +475,7 @@ def download(filename):
 
     品牌前缀容错:型号目录可能带也可能不带 YRJ 前缀(前端可能用带前缀型号
     直接拼下载地址),首段按候选写法逐一尝试;命中即返回真实文件,否则回退原路径。
+    下载名统一用型号名,与磁盘物理文件名解耦。
     """
     # 结果若已镜像到对象存储,直接 302 到外链(前端无需改动)
     u = storage.url((filename or "").replace("\\", "/"))
@@ -409,11 +484,13 @@ def download(filename):
     norm = (filename or "").replace("\\", "/")
     parts = [p for p in norm.split("/") if p not in ("", ".")]
     out_root = os.path.abspath(common.OUT_DIR)
+    name = _download_name(filename)
     if len(parts) >= 2 and parts[0] not in ("..",):
         for cand in rb.model_code_candidates(parts[0]):
             if not cand or cand == parts[0] or cand.startswith("."):
                 continue
             alt = os.path.abspath(os.path.join(out_root, cand, *parts[1:]))
             if alt.startswith(out_root + os.sep) and os.path.isfile(alt):
-                return send_file(alt, as_attachment=True)
-    return send_from_directory(common.OUT_DIR, filename, as_attachment=True)
+                return send_file(alt, as_attachment=True, download_name=name)
+    return send_from_directory(common.OUT_DIR, filename, as_attachment=True,
+                               download_name=name)
